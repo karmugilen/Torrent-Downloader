@@ -27,10 +27,10 @@ val LocalReducedEffects = compositionLocalOf { false }
 // Pure black background and surfaces so OLED pixels switch off; cards and
 // sheets sit on near-black greys so they stay visible. Torrent Downloader accent colour (matches the logo).
 private val AmoledDarkColors = darkColorScheme(
-    primary = Color(0xFF4ADE80),
-    onPrimary = Color(0xFF00210E),
-    primaryContainer = Color(0xFF0F3D22),
-    onPrimaryContainer = Color(0xFFB7F5C9),
+    primary = Color(0xFFA8C4FF),
+    onPrimary = Color(0xFF0A2350),
+    primaryContainer = Color(0xFF1E3F7A),
+    onPrimaryContainer = Color(0xFFD9E2FF),
     inversePrimary = Color(0xFF3A3A3A),
     secondary = Color(0xFFBDBDBD),
     onSecondary = Color(0xFF000000),
@@ -66,10 +66,10 @@ private val AmoledDarkColors = darkColorScheme(
 )
 
 private val AmoledLightColors = lightColorScheme(
-    primary = Color(0xFF15803D),
+    primary = Color(0xFF1D4FA8),
     onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFC8F2D5),
-    onPrimaryContainer = Color(0xFF00210E),
+    primaryContainer = Color(0xFFD9E2FF),
+    onPrimaryContainer = Color(0xFF001A43),
     secondary = Color(0xFF424242),
     onSecondary = Color(0xFFFFFFFF),
     secondaryContainer = Color(0xFFE6E6E6),
