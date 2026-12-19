@@ -1,5 +1,7 @@
 package kar.torrentdownloader
 
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -54,18 +56,15 @@ fun TorrentFilesScreen(
     entry: DownloadEntry,
     error: String?,
     onBack: () -> Unit,
-    onPlay: (Int) -> Unit,
+    /** Opens a finished file in another app (Android's "Open with"). */
+    onOpenFile: (Int) -> Unit,
     onToggleFile: (Int) -> Unit,
     onPause: () -> Unit,
     onResume: () -> Unit,
     onDrop: () -> Unit = {},
     onDelete: () -> Unit,
-    /** Shown under the built-in player: no top bar, no preview, no Play button, back handled by the player. */
-    embedded: Boolean = false,
-    /** File index the player above is showing now, marked in the list. */
-    playingIndex: Int? = null,
 ) {
-    if (!embedded) BackHandler(onBack = onBack)
+    BackHandler(onBack = onBack)
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
@@ -123,31 +122,10 @@ fun TorrentFilesScreen(
 
     var fileQuery by rememberSaveable(entry.key) { mutableStateOf("") }
     var naturalOrder by rememberSaveable(entry.key) { mutableStateOf(true) }
-    var fileFilter by rememberSaveable(entry.key) { mutableStateOf(DetailFileFilter.ALL) }
 
-    var subtitleMap by remember(entry.key) { mutableStateOf<Map<String, List<String>>>(emptyMap()) }
-    LaunchedEffect(entry.files) {
-        subtitleMap = withContext(Dispatchers.Default) {
-            val videos = entry.files.filter { it.name.isVideoName() || it.path.isVideoName() }
-            val videoStems = videos.map { it.path.substringBeforeLast('.').lowercase(Locale.ROOT) }
-            val subs = entry.files.filter { it.name.isSubtitleName() || it.path.isSubtitleName() }
-            videoStems.associateWith { stem ->
-                subs.filter { sub ->
-                    val p = sub.path.lowercase(Locale.ROOT)
-                    p == stem || p.startsWith("$stem.") || p.startsWith("$stem/")
-                }.map { it.name }
-            }
-        }
-    }
-
-    val displayedFiles by produceState(entry.files, entry.files, fileQuery, naturalOrder, fileFilter) {
+    val displayedFiles by produceState(entry.files, entry.files, fileQuery, naturalOrder) {
         value = withContext(Dispatchers.Default) {
             var list = entry.files
-            when (fileFilter) {
-                DetailFileFilter.VIDEOS -> list = list.filter { it.name.isVideoName() || it.path.isVideoName() }
-                DetailFileFilter.SUBTITLES -> list = list.filter { it.name.isSubtitleName() || it.path.isSubtitleName() }
-                DetailFileFilter.ALL -> Unit
-            }
             if (fileQuery.isNotBlank()) {
                 val q = fileQuery.trim()
                 list = list.filter { it.name.contains(q, ignoreCase = true) || it.path.contains(q, ignoreCase = true) }
@@ -160,19 +138,21 @@ fun TorrentFilesScreen(
     }
 
     val isTv = LocalIsTv.current
-    val playFocus = remember { FocusRequester() }
-    LaunchedEffect(entry.key, isTv, embedded) {
-        if (isTv && !embedded) {
-            delay(80)
-            runCatching { playFocus.requestFocus() }
-        }
-    }
+    var tab by rememberSaveable(entry.key) { mutableStateOf(DetailTab.Info) }
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            if (!embedded) TopAppBar(
+            Column {
+            TopAppBar(
                 modifier = if (isTv) Modifier.padding(horizontal = 28.dp, vertical = 8.dp) else Modifier,
-                title = { Text("Details", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)) },
+                title = {
+                    Text(
+                        entry.title,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
                 navigationIcon = {
                     IconButton(
                         onClick = onBack,
@@ -182,27 +162,19 @@ fun TorrentFilesScreen(
                     }
                 },
                 actions = {
-                    if (!busy && entry.directPlay && entry.engineId != null) {
-                        TextButton(onClick = onDrop, modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(20.dp))) {
-                            Text("Drop")
-                        }
-                    }
-                    if (!busy && !entry.complete && !entry.directPlay) {
+                    if (!busy && !entry.complete) {
                         if (entry.paused || (entry.engineId == null && entry.lifecycleState != EntryLifecycleState.DOWNLOADING)) {
-                            TextButton(onClick = onResume, modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(20.dp))) {
-                                Text("Resume")
+                            IconButton(onClick = onResume, modifier = Modifier.tvFocusRing(shape = CircleShape)) {
+                                Icon(Icons.Default.PlayArrow, contentDescription = "Resume")
                             }
                         } else {
-                            TextButton(onClick = onPause, modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(20.dp))) {
-                                Text("Pause")
+                            IconButton(onClick = onPause, modifier = Modifier.tvFocusRing(shape = CircleShape)) {
+                                Icon(Icons.Default.Pause, contentDescription = "Pause")
                             }
                         }
                     }
                     IconButton(onClick = onDelete, enabled = !busy, modifier = Modifier.tvFocusRing(shape = CircleShape)) {
-                        Icon(
-                            Icons.Default.Delete,
-                            contentDescription = "Remove download",
-                        )
+                        Icon(Icons.Default.Delete, contentDescription = "Remove download")
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -212,148 +184,124 @@ fun TorrentFilesScreen(
                     actionIconContentColor = colors.onBackground,
                 ),
             )
+            ScrollableTabRow(
+                selectedTabIndex = tab.ordinal,
+                edgePadding = if (isTv) 44.dp else 8.dp,
+                containerColor = colors.background,
+                contentColor = colors.primary,
+            ) {
+                DetailTab.entries.forEach { t ->
+                    Tab(
+                        selected = tab == t,
+                        onClick = { tab = t },
+                        modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(8.dp)),
+                        text = {
+                            Text(
+                                if (t == DetailTab.Files) "Files ${entry.selected.size}/${files.size}" else t.label,
+                                maxLines = 1,
+                            )
+                        },
+                    )
+                }
+            }
+            }
         },
     ) { padding ->
         LazyColumn(
             state = rememberLazyListState(),
             modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(horizontal = if (isTv && !embedded) 44.dp else 16.dp, vertical = if (isTv && !embedded) 12.dp else 6.dp),
+            contentPadding = PaddingValues(horizontal = if (isTv) 44.dp else 16.dp, vertical = if (isTv) 12.dp else 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            item {
-                DownloadSummary(
-                    entry, error,
-                    onPlay = onPlay,
-                    onDelete = onDelete,
-                    deleteEnabled = !busy,
-                    embedded = embedded,
-                    playingIndex = playingIndex,
-                    playFocus = playFocus,
-                    magnetAvailable = magnetUri != null,
-                    copiedMagnet = copiedMagnet,
-                    onShareMagnet = { magnetUri?.let { shareMagnetUri(context, it) } },
-                    onCopyMagnet = {
-                        magnetUri?.let {
-                            clipboardManager.setText(AnnotatedString(it))
-                            copiedMagnet = true
-                        }
-                    },
-                )
-            }
-            // UI-03: Playable files and episode playback precede diagnostics
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SectionTitle("Files", "${entry.selected.size} of ${files.size} selected")
-                    // A handful of files needs no search box or filters.
-                    if (files.size >= 8 || fileQuery.isNotEmpty()) OutlinedTextField(
-                        value = fileQuery,
-                        onValueChange = { fileQuery = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        placeholder = { Text("Search files and episodes", style = MaterialTheme.typography.bodyMedium) },
-                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                        trailingIcon = if (fileQuery.isNotEmpty()) {
-                            {
-                                IconButton(onClick = { fileQuery = "" }) {
-                                    Icon(Icons.Default.Clear, contentDescription = "Clear search")
+            when (tab) {
+                DetailTab.Info -> {
+                    item {
+                        DownloadSummary(
+                            entry, error,
+                            onDelete = onDelete,
+                            deleteEnabled = !busy,
+                            magnetAvailable = magnetUri != null,
+                            copiedMagnet = copiedMagnet,
+                            onShareMagnet = { magnetUri?.let { shareMagnetUri(context, it) } },
+                            onCopyMagnet = {
+                                magnetUri?.let {
+                                    clipboardManager.setText(AnnotatedString(it))
+                                    copiedMagnet = true
                                 }
-                            }
-                        } else null,
-                    )
-                    if (files.size >= 4 || fileFilter != DetailFileFilter.ALL) Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        FilterChip(
-                            selected = fileFilter == DetailFileFilter.ALL,
-                            onClick = { fileFilter = DetailFileFilter.ALL },
-                            label = { Text("All") },
-                            modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(8.dp)),
+                            },
                         )
-                        FilterChip(
-                            selected = fileFilter == DetailFileFilter.VIDEOS,
-                            onClick = { fileFilter = DetailFileFilter.VIDEOS },
-                            label = { Text("Videos") },
-                            modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(8.dp)),
+                    }
+                    item { TransferSection(entry) }
+                    item { TechnicalSection(entry, status, telemetry, entry.selected.size) }
+                }
+                DetailTab.Files -> {
+                    if (files.size >= 8 || fileQuery.isNotEmpty()) item {
+                        OutlinedTextField(
+                            value = fileQuery,
+                            onValueChange = { fileQuery = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            placeholder = { Text("Search files", style = MaterialTheme.typography.bodyMedium) },
+                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                            trailingIcon = if (fileQuery.isNotEmpty()) {
+                                {
+                                    IconButton(onClick = { fileQuery = "" }) {
+                                        Icon(Icons.Default.Clear, contentDescription = "Clear search")
+                                    }
+                                }
+                            } else null,
                         )
-                        FilterChip(
-                            selected = fileFilter == DetailFileFilter.SUBTITLES,
-                            onClick = { fileFilter = DetailFileFilter.SUBTITLES },
-                            label = { Text("Subtitles") },
-                            modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(8.dp)),
+                    }
+                    if (displayedFiles.isEmpty()) item {
+                        Text(
+                            if (!entry.metadataReady) "Fetching file list…" else "No files match your search.",
+                            modifier = Modifier.padding(vertical = 12.dp),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.onSurfaceVariant,
                         )
-                        Spacer(Modifier.width(8.dp))
-                        FilterChip(
-                            selected = naturalOrder,
-                            onClick = { naturalOrder = !naturalOrder },
-                            label = { Text(if (naturalOrder) "Episode order" else "Torrent order") },
-                            modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(8.dp)),
+                    }
+                    items(displayedFiles, key = { it.index }) { file ->
+                        TorrentFileRow(
+                            file = file,
+                            isSelected = file.index in entry.selected,
+                            paused = entry.paused,
+                            canOpen = !busy,
+                            onOpen = { onOpenFile(file.index) },
+                            onToggle = { onToggleFile(file.index) },
+                            canToggle = !busy && !entry.checking && entry.metadataReady,
                         )
                     }
                 }
-            }
-            if (displayedFiles.isEmpty()) {
-                item {
-                    Text(
-                        "No files match your search or filter.",
-                        modifier = Modifier.padding(vertical = 12.dp),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.onSurfaceVariant,
+                DetailTab.Peers -> item { ConnectionMapSection(entry, client) }
+                DetailTab.Trackers -> item { TrackerDetailsSection(status) }
+                DetailTab.Pieces -> item {
+                    PieceHeatGridSection(
+                        map = telemetry,
+                        frozen = entry.paused || entry.complete,
+                        files = entry.files,
+                        memoryBuffer = false,
                     )
                 }
             }
-            items(displayedFiles, key = { it.index }) { file ->
-                val stem = file.path.substringBeforeLast('.').lowercase(Locale.ROOT)
-                TorrentFileRow(
-                    file = file,
-                    entry = entry,
-                    isSelected = file.index in entry.selected,
-                    paused = entry.paused,
-                    canPlay = !busy && (!entry.checking || completedPlayFile(entry, file.index) != null),
-                    directPlay = entry.directPlay,
-                    onPlay = { onPlay(file.index) },
-                    onToggle = { onToggleFile(file.index) },
-                    focused = entry.focusedFile == file.index,
-                    canToggle = !busy && !entry.checking && entry.metadataReady,
-                    pairedSubtitles = subtitleMap[stem].orEmpty(),
-                    upNext = if (entry.paused) null else upNextLabel(entry.liveStatus()?.nextPreload, file.index),
-                    playing = file.index == playingIndex,
-                )
-            }
-            // Diagnostics follow files
-            item { TransferSection(entry) }
-            item { ConnectionMapSection(entry, client) }
-            item { TrackerDetailsSection(status) }
-            item {
-                PieceHeatGridSection(
-                    map = telemetry,
-                    frozen = entry.paused || entry.complete,
-                    files = entry.files,
-                    memoryBuffer = entry.directPlay,
-                )
-            }
-            item { TechnicalSection(entry, status, telemetry, entry.selected.size) }
         }
     }
 }
+
+/** Details tabs, in LibreTorrent's order. */
+private enum class DetailTab(val label: String) { Info("Info"), Files("Files"), Peers("Peers"), Trackers("Trackers"), Pieces("Pieces") }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DownloadSummary(
     entry: DownloadEntry,
     error: String?,
-    onPlay: (Int) -> Unit,
     onDelete: () -> Unit,
     deleteEnabled: Boolean,
     magnetAvailable: Boolean,
     copiedMagnet: Boolean,
     onShareMagnet: () -> Unit,
     onCopyMagnet: () -> Unit,
-    embedded: Boolean = false,
-    playingIndex: Int? = null,
-    playFocus: FocusRequester? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val isPaused = entry.paused || entry.lifecycleState == EntryLifecycleState.PAUSED ||
@@ -366,38 +314,14 @@ private fun DownloadSummary(
     val label = downloadSummaryLabel(entry, error)
     val percent = (entry.progress.coerceIn(0f, 1f) * 100).toInt()
     val isTv = LocalIsTv.current
-    val showTvPreview = isTv && !embedded && firstPreviewVideo(entry) != null
     ThemedCard(modifier = Modifier.fillMaxWidth()) {
         val summaryColumn: @Composable (Modifier) -> Unit = { colMod ->
         Column(colMod, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            // The video most people came here for: where they left off, else the main file.
-            val playIndex = seriesResumeIndex(entry)
-            val resume = entry.files.find { it.index == playIndex }?.takeIf { it.playbackPositionMs > 0L }
-            val playable = playIndex != null && entry.canPlay()
-            // No big picture here: a library card opens its video playing, with this page under it.
-            // A series shows the episode playing now, large, with the torrent's name under it.
-            val episode = playingIndex?.takeIf { entry.hasMultipleVideos() }
-                ?.let { i -> entry.files.find { it.index == i } }?.let { episodeTitle(it.name) }
-            if (episode != null) {
-                Text(
-                    episode,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = colors.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    entry.title,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            } else Text(
+            Text(
                 entry.title,
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                 color = colors.onSurface,
-                maxLines = 2,
+                maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
@@ -411,9 +335,6 @@ private fun DownloadSummary(
             Text(
                 if (entry.checking) "Checking saved data · ${entry.checkPercent}%"
                 else if (!entry.metadataReady) "Fetching file list…"
-                else if (entry.directPlay && entry.engineId == null) "Stopped · peers disconnected and RAM freed. Play starts it again."
-                else if (entry.directPlay && entry.liveStatus()?.resting == true) "Resting · peers released while idle. Reconnects when playback resumes."
-                else if (entry.directPlay) "${formatBytes(entry.downloaded)} cached · video stays in RAM"
                 else "${formatBytes(entry.downloaded)} of ${formatBytes(entry.total)} · $percent%",
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant,
@@ -421,7 +342,7 @@ private fun DownloadSummary(
             transferTelemetry(entry)?.let { text ->
                 Text(text, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
             }
-            if (!entry.complete && !entry.directPlay) {
+            if (!entry.complete) {
                 LinearProgressIndicator(
                     progress = { entry.progress.coerceIn(0f, 1f) },
                     modifier = Modifier
@@ -434,27 +355,6 @@ private fun DownloadSummary(
             }
             error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.error) }
             entry.status?.warning?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.tertiary) }
-            val isVideo = mediaType(entry) == "Video"
-            if (playable && !embedded) {
-                Button(
-                    onClick = { onPlay(playIndex!!) },
-                    enabled = !entry.checking || completedPlayFile(entry, playIndex!!) != null,
-                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp).heightIn(min = 48.dp)
-                        .then(if (playFocus != null) Modifier.focusRequester(playFocus) else Modifier)
-                        .tvFocusRing(shape = RoundedCornerShape(24.dp)),
-                ) {
-                    Icon(Icons.Default.PlayArrow, contentDescription = null)
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        when {
-                            resume != null -> "Continue at ${playbackTime(resume.playbackPositionMs)}"
-                            isVideo -> "Play"
-                            else -> "Open"
-                        },
-                        maxLines = 1,
-                    )
-                }
-            }
             FlowRow(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -483,23 +383,7 @@ private fun DownloadSummary(
             }
         }
         }
-        if (showTvPreview) {
-            Row(
-                Modifier.fillMaxWidth().padding(14.dp),
-                horizontalArrangement = Arrangement.spacedBy(18.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                EpisodeVideoPreview(
-                    entry = entry,
-                    modifier = Modifier.weight(0.45f).aspectRatio(16f / 9f),
-                    large = true,
-                    tvSlideable = true,
-                )
-                summaryColumn(Modifier.weight(0.55f))
-            }
-        } else {
-            summaryColumn(Modifier.padding(12.dp))
-        }
+        summaryColumn(Modifier.padding(12.dp))
     }
 }
 
@@ -660,181 +544,74 @@ private fun SectionTitle(title: String, subtitle: String? = null) {
 @Composable
 private fun TorrentFileRow(
     file: SavedFile,
-    entry: DownloadEntry,
     isSelected: Boolean,
     paused: Boolean,
-    canPlay: Boolean,
-    onPlay: () -> Unit,
+    canOpen: Boolean,
+    onOpen: () -> Unit,
     onToggle: () -> Unit,
     canToggle: Boolean,
-    focused: Boolean = false,
-    directPlay: Boolean = false,
-    pairedSubtitles: List<String> = emptyList(),
-    upNext: String? = null,
-    playing: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
-    val isVideo = file.name.isVideoName() || file.path.isVideoName()
-    val isSub = file.name.isSubtitleName() || file.path.isSubtitleName()
-    val complete = !directPlay && file.isVerifiedComplete
-    val canPlayVideo = canTapDetailRowToPlay(file, isSelected, directPlay, canPlay = true, playing = false)
-    val rowTapPlays = canTapDetailRowToPlay(file, isSelected, directPlay, canPlay = canPlay, playing = playing)
-    val canOpenOther = !isVideo && (isSelected || complete) && !file.uri.isNullOrBlank() && complete
-    val showPriority = isSelected && !directPlay && !complete
-    val priorityDownload = focused && showPriority
+    val complete = file.isVerifiedComplete
+    val openable = complete && !file.uri.isNullOrBlank()
     val folder = parentFolderLabel(file.name, file.path)
-    val watched = if (isVideo && showsPlaybackBar(file.playbackPositionMs, file.playbackDurationMs)) {
-        playbackFraction(file.playbackPositionMs, file.playbackDurationMs)
-    } else {
-        null
-    }
     val statusText = when {
-        !isSelected -> "Not selected"
-        directPlay -> if (paused) "Direct Play · paused" else "Direct Play"
-        file.uri.isNullOrBlank() -> "Not downloaded"
-        complete -> "Ready"
+        !isSelected && !complete -> "Skipped"
+        complete -> "Done"
+        file.uri.isNullOrBlank() -> "Waiting"
         paused -> "Paused"
-        else -> "Downloading"
+        else -> "${(file.progress * 100).toInt()}%"
     }
-
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .tvFocusRing(shape = MaterialTheme.shapes.medium, scaleOnFocus = 1.015f)
             .clip(MaterialTheme.shapes.medium)
-            .then(
-                if (rowTapPlays) Modifier.clickable(onClickLabel = "Play ${file.name}", onClick = onPlay)
-                else Modifier
-            ),
+            .then(if (openable && canOpen) Modifier.clickable(onClickLabel = "Open ${file.name}", onClick = onOpen) else Modifier),
         shape = MaterialTheme.shapes.medium,
-        colors = CardDefaults.cardColors(containerColor = if (playing) colors.secondaryContainer else colors.surfaceContainerLow),
-        border = BorderStroke(
-            if (playing) 2.dp else 1.dp,
-            if (playing || priorityDownload) colors.primary else colors.outlineVariant.copy(alpha = 0.6f),
-        ),
+        colors = CardDefaults.cardColors(containerColor = colors.surfaceContainerLow),
+        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.6f)),
     ) {
-        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Checkbox(
-                    checked = isSelected,
-                    onCheckedChange = { if (canToggle) onToggle() },
-                    enabled = canToggle,
-                    modifier = Modifier.size(48.dp),
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Checkbox(
+                checked = isSelected,
+                onCheckedChange = { if (canToggle) onToggle() },
+                enabled = canToggle,
+            )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    file.name,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                Column(Modifier.weight(1f).padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    // No pictures here: just the watched part as a thin red line.
-                    if (isVideo) watched?.let { fraction ->
-                        Box(Modifier.fillMaxWidth().height(3.dp).clip(MaterialTheme.shapes.extraSmall).background(colors.surfaceContainerHighest)) {
-                            Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(Color(0xFFE53935)))
-                        }
-                    }
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            file.name,
-                            modifier = Modifier.weight(1f),
-                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = colors.onSurface,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            detailTypeLabel(file.name, file.path),
-                            modifier = Modifier.padding(top = 2.dp),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.onSurfaceVariant,
-                            maxLines = 1,
-                        )
-                    }
-                    folder?.let {
-                        Text(
-                            it,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    if (playing) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.PlayArrow, contentDescription = null, tint = colors.primary, modifier = Modifier.size(14.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Playing", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold), color = colors.primary)
-                        }
-                    }
-                    if (priorityDownload) {
-                        Text("Priority download", style = MaterialTheme.typography.labelSmall, color = colors.primary)
-                    }
-                    upNext?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = colors.tertiary) }
-                    if (!isVideo) watched?.let { fraction ->
-                        Box(
-                            Modifier
-                                .fillMaxWidth()
-                                .height(2.dp)
-                                .clip(MaterialTheme.shapes.extraSmall)
-                                .background(colors.surfaceContainerHighest),
-                        ) {
-                            Box(
-                                Modifier
-                                    .fillMaxHeight()
-                                    .fillMaxWidth(fraction)
-                                    .background(colors.secondary),
-                            )
-                        }
-                    }
-                    Text(
-                        if (directPlay) "${formatBytes(file.length)} · $statusText"
-                        else "${formatBytes((file.length * file.progress).toLong())} of ${formatBytes(file.length)} · $statusText",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.onSurfaceVariant,
+                folder?.let {
+                    Text(it, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Text(
+                    "${formatBytes((file.length * file.progress).toLong())} of ${formatBytes(file.length)} · $statusText · ${detailTypeLabel(file.name, file.path)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (isSelected && !complete) {
+                    LinearProgressIndicator(
+                        progress = { file.progress.toFloat().coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth().height(3.dp).clip(MaterialTheme.shapes.extraSmall),
+                        color = colors.primary,
+                        trackColor = colors.surfaceContainerHighest,
                     )
-                    if (pairedSubtitles.isNotEmpty()) {
-                        Text(
-                            "Subtitles: ${pairedSubtitles.joinToString(", ")}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.primary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    } else if (isSub) {
-                        Text(
-                            "External subtitle",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.tertiary,
-                        )
-                    }
                 }
             }
-            if (isSelected && !complete && !directPlay) {
-                LinearProgressIndicator(
-                    progress = { file.progress.toFloat().coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth().height(3.dp).clip(MaterialTheme.shapes.extraSmall),
-                    color = colors.primary,
-                    trackColor = colors.surfaceContainerHighest,
-                )
-            }
-            if ((canPlayVideo || canOpenOther) && !playing) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                    FilledTonalButton(
-                        onClick = onPlay,
-                        enabled = canPlay,
-                        shape = MaterialTheme.shapes.small,
-                        modifier = Modifier.height(36.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                    ) {
-                        if (isVideo) {
-                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                        }
-                        Text(
-                            if (isVideo) "Play" else "Open",
-                            style = MaterialTheme.typography.labelMedium,
-                            maxLines = 1,
-                        )
-                    }
+            if (openable) {
+                IconButton(onClick = onOpen, enabled = canOpen) {
+                    Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open ${file.name}")
                 }
             }
         }

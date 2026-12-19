@@ -39,9 +39,7 @@ fun AddSheet(
     onOpenFile: () -> Unit, onDismiss: () -> Unit, draft: PrepareDraft? = null,
     freeBytes: Long = 0, onToggle: ((Int) -> Unit)? = null,
     onSelectAll: (() -> Unit)? = null, onSelectNone: (() -> Unit)? = null,
-    onSelectVideos: (() -> Unit)? = null,
     onDownload: (() -> Unit)? = null,
-    onDirectPlay: (() -> Unit)? = null, directPlayDefault: Boolean = false,
     destination: String = "Downloads/TorrentDownloader",
     existingEntry: DownloadEntry? = null, onOpenExisting: (() -> Unit)? = null,
     sourceFileName: String? = null,
@@ -54,12 +52,9 @@ fun AddSheet(
     val selection = draft?.selected.orEmpty()
     val selectedBytes = files.filter { it.index in selection }.sumOf { it.length }
     var query by rememberSaveable(draft?.engineId) { mutableStateOf("") }
-    var videosOnly by rememberSaveable(draft?.engineId) { mutableStateOf(false) }
-    val visibleFiles = remember(files, query, videosOnly) {
-        files.filter { (!videosOnly || it.name.isVideoName()) && (query.isBlank() || it.path.contains(query.trim(), ignoreCase = true) || it.name.contains(query.trim(), ignoreCase = true)) }
+        val visibleFiles = remember(files, query) {
+        files.filter { (query.isBlank() || it.path.contains(query.trim(), ignoreCase = true) || it.name.contains(query.trim(), ignoreCase = true)) }
     }
-    val hasVideo = files.any { it.name.isVideoName() }
-    val hiddenByVideosOnly = if (videosOnly) files.count { !it.name.isVideoName() } else 0
     val storageKnown = freeBytes >= 0
     val insufficientSpace = storageKnown && freeBytes < selectedBytes
     // Only a magnet can be saved before its file list arrives.
@@ -128,44 +123,14 @@ fun AddSheet(
                             Text("Open existing torrent")
                         }
                     } else {
-                        if (ready) Text(
-                            "Download writes the selected files into the destination folder. Direct Play keeps the video in RAM and does not save the movie.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        val primaryButton: @Composable (Modifier) -> Unit = { mod ->
-                            Button(
-                                onClick = { if (directPlayDefault && ready) onDirectPlay?.invoke() else onDownload?.invoke() },
-                                enabled = if (directPlayDefault && ready) selection.isNotEmpty() && !busy else canDownload,
-                                modifier = mod.heightIn(min = 48.dp)
-                                    .focusRequester(primaryActionFocus)
-                                    .tvFocusRing(shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp)),
-                            ) {
-                                Text(if (canAddPending) "Save and wait for peers" else if (directPlayDefault) "Watch now (Direct Play)" else "Save for offline (Download)", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                        val secondaryButton: @Composable (Modifier) -> Unit = { mod ->
-                            OutlinedButton(
-                                onClick = { if (directPlayDefault) onDownload?.invoke() else onDirectPlay?.invoke() },
-                                enabled = !busy && selection.isNotEmpty() && (!directPlayDefault || !insufficientSpace),
-                                modifier = mod.heightIn(min = 48.dp)
-                                    .tvFocusRing(shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp)),
-                            ) {
-                                Text(
-                                    if (directPlayDefault) "Save for offline (Download)" else "Watch now (Direct Play)",
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                        if ((isTv || isTabletScreen()) && ready) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                primaryButton(Modifier.weight(1f))
-                                secondaryButton(Modifier.weight(1f))
-                            }
-                        } else {
-                            primaryButton(Modifier.fillMaxWidth())
-                            if (ready) secondaryButton(Modifier.fillMaxWidth())
+                        Button(
+                            onClick = { onDownload?.invoke() },
+                            enabled = canDownload,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                .focusRequester(primaryActionFocus)
+                                .tvFocusRing(shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp)),
+                        ) {
+                            Text(if (canAddPending) "Save and wait for peers" else "Download", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -186,26 +151,17 @@ fun AddSheet(
                 }
             } }
             if (ready) {
-                item { draft?.let { DraftVideoPreview(it) } }
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(torrent?.name ?: "Choose files", style = MaterialTheme.typography.titleMedium)
                         Text("${selection.size} of ${files.size} files selected · ${formatBytes(selectedBytes)}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("Videos and matching subtitles start selected.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             TextButton(onClick = { onSelectAll?.invoke() }, enabled = !busy, modifier = Modifier.tvFocusRing(shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp))) { Text("Select all") }
                             TextButton(onClick = { onSelectNone?.invoke() }, enabled = !busy, modifier = Modifier.tvFocusRing(shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp))) { Text("Select none") }
-                            TextButton(onClick = { onSelectVideos?.invoke() }, enabled = !busy && hasVideo, modifier = Modifier.tvFocusRing(shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp))) { Text("Videos") }
-                            FilterChip(selected = videosOnly, onClick = { videosOnly = !videosOnly }, label = { Text("Videos only") }, modifier = Modifier.tvFocusRing(shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp)))
                         }
-                        if (hiddenByVideosOnly > 0) Text(
-                            if (hiddenByVideosOnly == 1) "Videos only hides 1 file." else "Videos only hides $hiddenByVideosOnly files.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
                         if (files.size >= 8 || query.isNotEmpty()) OutlinedTextField(
                             value = query, onValueChange = { query = it }, singleLine = true,
                             modifier = Modifier.fillMaxWidth(), label = { Text("Search files") },

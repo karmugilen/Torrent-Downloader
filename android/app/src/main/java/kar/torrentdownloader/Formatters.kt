@@ -84,6 +84,10 @@ fun TorrentStatus.timeRemainingMs(): Long? {
     return null
 }
 
+/** A downloader starts with every file ticked, like LibreTorrent and Flud. */
+fun defaultDownloadSelection(files: List<kar.torrentdownloader.core.TorrentFile>): Set<Int> =
+    files.map { it.index }.toSet()
+
 fun defaultVideoSelection(files: List<kar.torrentdownloader.core.TorrentFile>): Set<Int> {
     val videos = files.filter { it.name.isVideoName() }
     if (videos.isNotEmpty()) {

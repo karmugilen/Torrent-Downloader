@@ -4,7 +4,6 @@
 #   scripts/phone-build.sh <name> --app      app only (Kotlin change; reuse the built engine)
 #   scripts/phone-build.sh <name> --no-install
 # The phone holds the release-key build, so local-key APKs (fast-build.sh) are refused there.
-# Refuses to install while the player is open on the phone; set FORCE=1 to install anyway.
 set -euo pipefail
 
 name="${1:?usage: scripts/phone-build.sh <name> [--app] [--no-install]}"
@@ -37,7 +36,7 @@ fi
 (cd "$ROOT/android" && ./gradlew :app:assembleRelease -x :app:buildRustEngine --no-configuration-cache -q)
 
 version="$(grep -m1 -oP 'versionName = "\K[^"]+' "$ROOT/android/app/build.gradle.kts")"
-apk="$ROOT/artifacts/torrent-player-$version-$name-releasekey.apk"
+apk="$ROOT/artifacts/torrent-downloader-$version-$name-releasekey.apk"
 mkdir -p "$ROOT/artifacts"
 cp "$ROOT/android/app/build/outputs/apk/release/app-release.apk" "$apk"
 (cd "$ROOT/artifacts" && sha256sum "${apk##*/}" > "${apk##*/}.sha256")
@@ -47,10 +46,5 @@ echo "Built ${apk##*/}"
 
 echo "Waiting for the phone on adb..."
 timeout 30 adb wait-for-device || { echo "No phone on adb. Install later: scripts/install-apk.sh $name" >&2; exit 1; }
-top="$(timeout 10 adb shell dumpsys activity activities | grep -m1 topResumedActivity || true)"
-if [[ "$top" == *com.karmugilen.torrentdownloader/.PlayerActivity* && "${FORCE:-0}" != 1 ]]; then
-    echo "The player is open on the phone; installing would close it. Re-run with FORCE=1 or: scripts/install-apk.sh $name" >&2
-    exit 3
-fi
 timeout 180 adb install -r "$apk"
 echo "Installed ${apk##*/}"

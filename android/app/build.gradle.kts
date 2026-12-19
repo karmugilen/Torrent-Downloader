@@ -34,28 +34,17 @@ val buildRustEngineEmulator by tasks.registering(Exec::class) {
     outputs.file(file("src/main/jniLibs/x86_64/libengine.so"))
 }
 
-// Built-in player: mpv, FFmpeg (LGPL build) and their libraries, built from
-// source by android/mpv/build.sh (skips itself when already up to date).
-val playerLibs = listOf(
-    "libavcodec.so", "libavdevice.so", "libavfilter.so", "libavformat.so", "libavutil.so",
-    "libswresample.so", "libswscale.so", "libmpv.so", "libplayer.so", "libc++_shared.so",
-)
-val buildPlayerLibs by tasks.registering(Exec::class) {
-    group = "build"
-    description = "Build the built-in player's native libraries from source for arm64-v8a"
-    workingDir(repoRoot)
-    commandLine("bash", repoRoot.resolve("android/mpv/build.sh").absolutePath)
-    inputs.files(fileTree(repoRoot.resolve("android/mpv")) { include("build.sh", "wrapper/**") })
-    outputs.files(playerLibs.map { file("src/main/jniLibs/arm64-v8a/$it") })
-}
-
 // Everything in jniLibs is packaged, so a library left by an older multi-engine
 // build would ship in the APK.
 val cleanOtherEngineLibs by tasks.registering(Delete::class) {
     group = "build"
     description = "Remove native libraries of engines the app no longer ships"
     listOf("arm64-v8a", "x86_64").forEach { abi ->
-        listOf("libengine_go.so", "libengine_go.h", "libengine_rust.so", "libengine_rqbit.so", "libengine.h").forEach { name ->
+        // The built-in player's libraries too: Torrent Downloader has no player.
+        (listOf("libengine_go.so", "libengine_go.h", "libengine_rust.so", "libengine_rqbit.so", "libengine.h") + listOf(
+            "libavcodec.so", "libavdevice.so", "libavfilter.so", "libavformat.so", "libavutil.so",
+            "libswresample.so", "libswscale.so", "libmpv.so", "libplayer.so", "libc++_shared.so",
+        )).forEach { name ->
             delete(file("src/main/jniLibs/$abi/$name"))
         }
     }
@@ -134,7 +123,7 @@ androidComponents {
 }
 
 tasks.named("preBuild") {
-    dependsOn(buildRustEngine, buildPlayerLibs, cleanOtherEngineLibs)
+    dependsOn(buildRustEngine, cleanOtherEngineLibs)
     if (emulatorAbi) dependsOn(buildRustEngineEmulator)
 }
 
@@ -220,10 +209,6 @@ android {
 // cache can serialize these Exec tasks.
 buildRustEngine.configure {
     inputs.property("versionName", android.defaultConfig.versionName)
-    environment("ANDROID_HOME", android.sdkDirectory.absolutePath)
-    environment("ANDROID_NDK_HOME", android.ndkDirectory.absolutePath)
-}
-buildPlayerLibs.configure {
     environment("ANDROID_HOME", android.sdkDirectory.absolutePath)
     environment("ANDROID_NDK_HOME", android.ndkDirectory.absolutePath)
 }

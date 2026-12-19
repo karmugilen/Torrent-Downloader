@@ -196,7 +196,7 @@ class LibrarySession(
                         homeLayout = parseSavedHomeLayout(settings.getString("homeLayout", defaults.homeLayout.name)),
                         dynamicColors = settings.getBoolean("dynamicColors", defaults.dynamicColors),
                         reducedEffects = settings.getBoolean("reducedEffects", defaults.reducedEffects),
-                        directPlayDefault = settings.getBoolean("directPlayDefault", defaults.directPlayDefault),
+                        directPlayDefault = false, // Downloader: never Direct Play.
                         playbackMethod = PlaybackMethod.entries.firstOrNull {
                             it.name == settings.getString("playbackMethod", defaults.playbackMethod.name)
                         } ?: defaults.playbackMethod,
@@ -1457,7 +1457,7 @@ class LibrarySession(
             val deadline = android.os.SystemClock.elapsedRealtime() + 10 * 60_000L
             while (android.os.SystemClock.elapsedRealtime() < deadline) {
                 val entry = _ui.value.library.find { it.key == key }
-                if (!stillDirect(entry) || PlayerActivity.playing(key)) return@launch
+                if (!stillDirect(entry) || false) return@launch
                 val video = firstPreviewVideo(entry!!) ?: break
                 val state = runCatching { withContext(io) { client.previewState(entry.engineId!!, video.index) } }.getOrNull()
                 // Wait for every planned frame, so the card can swipe all 3.
@@ -1468,7 +1468,7 @@ class LibrarySession(
             scope.launchCommand {
                 val entry = _ui.value.library.find { it.key == key } ?: return@launchCommand
                 // Played again while the picture loaded: that player owns it now.
-                if (stillDirect(entry) && !PlayerActivity.playing(key)) pause(entry)
+                if (stillDirect(entry) && !false) pause(entry)
             }
         }
     }
@@ -1582,9 +1582,7 @@ class LibrarySession(
                 }
                 if (fileOnly) activeFileOnlyPlayback = content.uri to id
                 if (_ui.value.preloadStart) awaitPlaybackPreload(id, targetIndex, file.length)
-                // The built-in player always streams: a proxy file read inside this same app
-                // hangs the process for good if the app is force-stopped mid-read.
-                val http = _ui.value.playbackMethod == PlaybackMethod.HTTP || BuiltInPlayer.enabled(app)
+                val http = _ui.value.playbackMethod == PlaybackMethod.HTTP
                 _events.send(if (http) httpPlaybackEvent(content, current, file, info.streamUrl) else content)
                 persist()
                 syncService()
@@ -2321,7 +2319,7 @@ class LibrarySession(
             engineId = engineId,
             source = source,
             torrent = torrent,
-            selected = torrent?.files?.let { defaultVideoSelection(it) } ?: emptySet(),
+            selected = torrent?.files?.let { defaultDownloadSelection(it) } ?: emptySet(),
             committed = committed,
         )
     }
@@ -2377,7 +2375,7 @@ class LibrarySession(
             if (draft.engineId != t.id) return@update state
             val selected = when {
                 draft.torrent?.ready == true -> draft.selected
-                t.files.isNotEmpty() -> defaultVideoSelection(t.files)
+                t.files.isNotEmpty() -> defaultDownloadSelection(t.files)
                 else -> emptySet()
             }
             state.copy(prepare = draft.copy(torrent = t, selected = selected))
@@ -2420,7 +2418,7 @@ class LibrarySession(
             try {
                 val live = _ui.value.library.find { it.key == entry.key } ?: return@launch
                 if (live.engineId != entry.engineId || live.metadataReady || live.isDeleting || live.paused) return@launch
-                val selected = if (live.autoSelect) defaultVideoSelection(torrent.files) else live.selected
+                val selected = if (live.autoSelect) defaultDownloadSelection(torrent.files) else live.selected
                 if (selected.isEmpty()) throw IllegalStateException("The torrent contains no downloadable files.")
                 val metadata = withContext(io) { runCatching { client.metadata(entry.engineId!!) }.getOrDefault("") }
                 val skeleton = live.copy(

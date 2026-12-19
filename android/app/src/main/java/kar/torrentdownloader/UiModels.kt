@@ -154,16 +154,16 @@ enum class LibraryFilter { ALL, ACTIVE, READY, NEEDS_ATTENTION }
 
 fun LibraryFilter.label(): String = when (this) {
     LibraryFilter.ALL -> "All"
-    LibraryFilter.ACTIVE -> "Active"
-    LibraryFilter.READY -> "Ready"
-    LibraryFilter.NEEDS_ATTENTION -> "Attention"
+    LibraryFilter.ACTIVE -> "Downloading"
+    LibraryFilter.READY -> "Finished"
+    LibraryFilter.NEEDS_ATTENTION -> "Errors"
 }
 
 fun LibraryFilter.emptyTitle(): String = when (this) {
     LibraryFilter.ALL -> "No downloads"
-    LibraryFilter.ACTIVE -> "No active downloads"
-    LibraryFilter.READY -> "No ready downloads"
-    LibraryFilter.NEEDS_ATTENTION -> "Nothing needs attention"
+    LibraryFilter.ACTIVE -> "Nothing downloading"
+    LibraryFilter.READY -> "Nothing finished yet"
+    LibraryFilter.NEEDS_ATTENTION -> "No errors"
 }
 
 fun DownloadEntry.matchesFilter(filter: LibraryFilter): Boolean = when (filter) {

@@ -18,7 +18,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -37,8 +36,6 @@ class MainActivity : ComponentActivity() {
     private val session get() = vm.session
 
     private var launchedPlaybackUri: String? = null
-    /** The page player covers the detail page; once it does, this page switches to the library underneath. */
-    private var pagePlayerCovering = false
     private var launchedPlaybackItems: Set<String> = emptySet()
     private var launchedBookmarkUris: Map<String, String> = emptyMap()
     private val viewer = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -148,8 +145,6 @@ class MainActivity : ComponentActivity() {
                                         onSelectAll = session::selectAllFiles,
                                         onSelectNone = session::selectNoFiles,
                                         onStart = session::startDownload,
-                                        onDirectPlay = session::startDirectPlay,
-                                        directPlayDefault = state.directPlayDefault,
                                         onCancel = session::cancelPrepare,
                                     )
                                 } else {
@@ -197,7 +192,7 @@ class MainActivity : ComponentActivity() {
                                     entry = entry,
                                     error = state.error,
                                     onBack = session::closeFiles,
-                                    onPlay = { index -> session.play(entry, index) },
+                                    onOpenFile = { index -> session.play(entry, index) },
                                     onToggleFile = { index -> session.toggleDownloadFile(entry.key, index) },
                                     onPause = { session.pause(entry) },
                                     onResume = { session.resume(entry) },
@@ -234,10 +229,7 @@ class MainActivity : ComponentActivity() {
                             onToggle = session::toggleFile,
                             onSelectAll = session::selectAllFiles,
                             onSelectNone = session::selectNoFiles,
-                            onSelectVideos = session::selectVideoFiles,
                             onDownload = session::startDownload,
-                            onDirectPlay = session::startDirectPlay,
-                            directPlayDefault = state.directPlayDefault,
                             existingEntry = existing,
                             onOpenExisting = existing?.let {
                                 {
@@ -259,21 +251,6 @@ class MainActivity : ComponentActivity() {
                         ClearAllDialog(
                             onConfirm = session::confirmClearAll,
                             onDismiss = session::dismissClearAll,
-                        )
-                    }
-                    // First open: ask which player to use. Settings > Playback can change it later.
-                    var askPlayer by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(!BuiltInPlayer.chosen(this@MainActivity)) }
-                    if (askPlayer) {
-                        fun pick(builtIn: Boolean) {
-                            BuiltInPlayer.setEnabled(this@MainActivity, builtIn); askPlayer = false
-                        }
-                        AlertDialog(
-                            onDismissRequest = {},
-                            icon = { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.PlayArrow, null) },
-                            title = { androidx.compose.material3.Text("Choose a video player") },
-                            text = { androidx.compose.material3.Text("Built-in player: plays inside this app, shows download progress and fetches the spot you seek to first.\n\nExternal player: opens VLC, MX Player or another app you have installed.\n\nYou can change this any time in Settings > Playback.") },
-                            confirmButton = { androidx.compose.material3.Button(onClick = { pick(true) }) { androidx.compose.material3.Text("Built-in") } },
-                            dismissButton = { androidx.compose.material3.OutlinedButton(onClick = { pick(false) }) { androidx.compose.material3.Text("External app") } },
                         )
                     }
                     state.diagnosticsPreview?.let { report ->
@@ -299,7 +276,6 @@ class MainActivity : ComponentActivity() {
             onSettings = session::openSettings,
             onPause = session::pause,
             onResume = session::resume,
-            onPlay = { entry, index -> session.play(entry, index) },
             onOpen = ::openCard,
             onDelete = session::requestDelete,
             onRetry = session::retry,
@@ -326,7 +302,6 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         // Hidden behind the page player now: be the library already, so back and PiP
         // show it at once instead of a stale copy of the detail page.
-        if (pagePlayerCovering) { pagePlayerCovering = false; session.closeFiles() }
         if (isFinishing) (application as WebtorApp).clearCurrentActivity(this)
         super.onStop()
     }
@@ -396,22 +371,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /**
-     * Tapping a card: on phones and tablets a video starts playing at once on its page
-     * (video at the top on phones, split-screen on landscape tablets), like YouTube.
-     * On Android TV, open the detail page first (Netflix/Plex style) so episodes, files,
-     * pause/resume and delete remain reachable before launching fullscreen playback.
-     */
-    private fun openCard(entry: DownloadEntry) {
-        if (PlayerActivity.expandIfPlaying(this, entry.key)) return
-        if (isTvDevice()) { session.showFiles(entry); return }
-        val index = seriesResumeIndex(entry)
-        val playable = index != null && entry.canPlay() && mediaType(entry) == "Video" &&
-            BuiltInPlayer.enabled(this) && (!entry.checking || completedPlayFile(entry, index) != null)
-        if (!playable) { session.showFiles(entry); return }
-        PlayerActivity.showPageFor(entry.key)
-        session.play(entry, index)
-    }
+    /** Tapping a download opens its details page (files, trackers, peers), like LibreTorrent. */
+    private fun openCard(entry: DownloadEntry) = session.showFiles(entry)
 
     private fun requestNotifications() {
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -447,15 +408,6 @@ class MainActivity : ComponentActivity() {
             putExtra("subs.name", event.subtitles.map { it.name }.toTypedArray())
             putExtra("subs.enable", event.subtitles.take(1).map { Uri.parse(it.uri) }.toTypedArray())
             event.subtitles.firstOrNull()?.let { putExtra("subtitles_location", it.uri) }
-            if (event.mime.startsWith("video/") && BuiltInPlayer.enabled(this@MainActivity)) {
-                setClass(this@MainActivity, PlayerActivity::class.java)
-                // Every torrent video plays on its page (video on top, details below), also
-                // right after adding a torrent, never straight into landscape.
-                val ui = session.ui.value
-                (PlayerActivity.takeNextDetailKey() ?: event.entryKey
-                    ?: ui.openTorrentKey?.takeIf { ui.screen == Screen.Files })
-                    ?.let { putExtra("detail_key", it) }
-            }
         }
         launchedPlaybackUri = event.uri
         launchedPlaybackItems = event.playlist.map { it.uri }.toSet()
@@ -480,19 +432,12 @@ class MainActivity : ComponentActivity() {
                 return false
             }
             // Launch the implicit intent directly so Android owns the choice and
-            // can offer its native Just once / Always player selection.
-            // The built-in page player takes the detail page's place with no slide.
-            if (intent.hasExtra("detail_key")) {
-                pagePlayerCovering = true
-                viewer.launch(intent, androidx.core.app.ActivityOptionsCompat.makeCustomAnimation(this, 0, 0))
-            }
-            else viewer.launch(intent)
+            // can offer its native Just once / Always app selection.
+            viewer.launch(intent)
             return true
         } catch (_: ActivityNotFoundException) {
-            pagePlayerCovering = false
             session.showError(missing)
         } catch (_: SecurityException) {
-            pagePlayerCovering = false
             session.showError("The selected app could not access this file. Choose another app when Android asks.")
         }
         return false

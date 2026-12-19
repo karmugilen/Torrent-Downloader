@@ -78,10 +78,9 @@ private enum class SettingsCategory(
     val subtitle: String,
     val icon: ImageVector,
 ) {
-    Playback("Playback", "Video player, Direct Play, and streaming", Icons.Outlined.PlayCircle),
-    Appearance("Appearance", "Home layout, dark mode, and palette", Icons.Outlined.Palette),
+    Appearance("Appearance", "Dark mode and palette", Icons.Outlined.Palette),
     Storage("Storage", "Save folder and memory per torrent", Icons.Outlined.Folder),
-    Connections("Connections", "Network rules, speed limit, and peers", Icons.Outlined.Public),
+    Connections("Connections", "Wi-Fi only, speed limit, peers, and battery", Icons.Outlined.Public),
     Seeding("Seeding", "Share limits, Wi-Fi, and charging", Icons.Outlined.CloudUpload),
     Maintenance("Maintenance", "Cache, active transfers, and saved files", Icons.Outlined.Build),
     Experimental("Experimental", "Anti-DPI and early network features", Icons.Outlined.Science),
@@ -172,32 +171,7 @@ fun SettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(24.dp),
             ) {
                 when (current) {
-                    SettingsCategory.Playback -> {
-                        item(key = "playback_player") {
-                            PlaybackPlayerSection()
-                        }
-                        item(key = "playback_adding") {
-                            PlaybackAddingSection(
-                                state = state,
-                                onDirectPlayDefault = onDirectPlayDefault,
-                                onIdleDropMinutes = onIdleDropMinutes,
-                                onPlaybackMethod = onPlaybackMethod,
-                            )
-                        }
-                        if (!isTv) item(key = "playback_power") {
-                            PlaybackPowerSection(
-                                state = state,
-                                onPauseOnLowBattery = onPauseOnLowBattery,
-                            )
-                        }
-                    }
                     SettingsCategory.Appearance -> {
-                        if (!isTv) item(key = "appearance_library") {
-                            AppearanceLibrarySection(
-                                state = state,
-                                onHomeLayout = onHomeLayout,
-                            )
-                        }
                         item(key = "appearance_theme") {
                             AppearanceThemeSection(
                                 state = state,
@@ -237,6 +211,12 @@ fun SettingsScreen(
                                 onDownloadRateKiB = onDownloadRateKiB,
                                 onMaxPeers = onMaxPeers,
                                 onMaxPeersCommit = onMaxPeersCommit,
+                            )
+                        }
+                        if (!isTv) item(key = "connections_power") {
+                            PlaybackPowerSection(
+                                state = state,
+                                onPauseOnLowBattery = onPauseOnLowBattery,
                             )
                         }
                         item(key = "tracker_dns") {
@@ -295,7 +275,7 @@ fun SettingsScreen(
             }
         }
         if (twoPane) {
-            val active = openCategory ?: SettingsCategory.Playback
+            val active = openCategory ?: SettingsCategory.Connections
             Row(
                 modifier = Modifier.fillMaxSize().padding(padding),
                 horizontalArrangement = Arrangement.spacedBy(24.dp),
@@ -333,8 +313,7 @@ fun SettingsScreen(
 }
 
 private val HubGroups = listOf(
-    "Library & playback" to listOf(
-        SettingsCategory.Playback,
+    "Library" to listOf(
         SettingsCategory.Appearance,
         SettingsCategory.Storage,
     ),
@@ -424,83 +403,6 @@ private fun HubCategoryRow(category: SettingsCategory, selected: Boolean = false
 }
 
 @Composable
-private fun PlaybackPlayerSection() {
-    val ctx = LocalContext.current
-    var builtIn by remember { mutableStateOf(BuiltInPlayer.enabled(ctx)) }
-    SettingsGroup("Player") {
-        ChoiceSetting(
-            title = "Video player",
-            supporting = if (builtIn) {
-                "Built-in: plays inside this app and fetches the spot you seek to first."
-            } else {
-                "External: opens VLC, MX Player or another installed app."
-            },
-            options = Policy.settings.builtInPlayer.options.zip(Policy.settings.builtInPlayer.optionLabels),
-            selected = builtIn,
-            onSelect = { builtIn = it; BuiltInPlayer.setEnabled(ctx, it) },
-        )
-        if (builtIn) {
-            GroupDivider()
-            var remember by remember { mutableStateOf(BuiltInPlayer.rememberBrightness(ctx)) }
-            ChoiceSetting(
-                title = "Remember brightness",
-                supporting = if (remember) {
-                    "Every video opens at the brightness you last set in the player."
-                } else {
-                    "The player starts at your phone's brightness."
-                },
-                options = listOf(false to "Off", true to "On"),
-                selected = remember,
-                onSelect = { remember = it; BuiltInPlayer.setRememberBrightness(ctx, it) },
-            )
-        }
-    }
-}
-
-@Composable
-private fun PlaybackAddingSection(
-    state: UiState,
-    onDirectPlayDefault: (Boolean) -> Unit,
-    onIdleDropMinutes: (Int) -> Unit,
-    onPlaybackMethod: (PlaybackMethod) -> Unit,
-) {
-    SettingsGroup("Adding & streaming") {
-        ChoiceSetting(
-            title = "When adding a torrent",
-            supporting = if (state.directPlayDefault) {
-                "Direct Play streams the video from RAM and saves only what makes it open fast."
-            } else {
-                "Download saves the selected files for offline play."
-            } + " Both stay available each time.",
-            options = Policy.settings.directPlayDefault.options.zip(Policy.settings.directPlayDefault.optionLabels),
-            selected = state.directPlayDefault,
-            onSelect = onDirectPlayDefault,
-        )
-        GroupDivider()
-        ChoiceSetting(
-            title = "Stop idle Direct Play",
-            supporting = "Frees memory when the player is closed and nothing has played for this long. Play starts it again.",
-            options = Policy.settings.idleDropMinutes.options.zip(Policy.settings.idleDropMinutes.optionLabels),
-            selected = state.idleDropMinutes,
-            onSelect = onIdleDropMinutes,
-        )
-        GroupDivider()
-        ChoiceSetting(
-            title = "How players get the video",
-            supporting = if (state.playbackMethod == PlaybackMethod.CONTENT_URI) {
-                "File proxy: the older way, through Android's file access. Try it if a player cannot open the stream."
-            } else {
-                "Stream: the player reads from the engine on this phone. Fastest seeking."
-            } + " Finished downloads always open from the saved file.",
-            options = Policy.settings.playbackMethod.options.map(PlaybackMethod::valueOf)
-                .zip(Policy.settings.playbackMethod.optionLabels),
-            selected = state.playbackMethod,
-            onSelect = onPlaybackMethod,
-        )
-    }
-}
-
-@Composable
 private fun PlaybackPowerSection(
     state: UiState,
     onPauseOnLowBattery: (Boolean) -> Unit,
@@ -511,30 +413,10 @@ private fun PlaybackPowerSection(
             supporting = if (state.batteryPaused) {
                 "Paused now: battery is under ${Policy.settings.pauseOnLowBattery.batteryPercent}% and the phone is not charging."
             } else {
-                "Stops torrent data and playback under ${Policy.settings.pauseOnLowBattery.batteryPercent}% battery unless the phone is charging."
+                "Pauses downloads and seeding under ${Policy.settings.pauseOnLowBattery.batteryPercent}% battery unless the phone is charging."
             },
             checked = state.pauseOnLowBattery,
             onCheckedChange = onPauseOnLowBattery,
-        )
-    }
-}
-
-@Composable
-private fun AppearanceLibrarySection(
-    state: UiState,
-    onHomeLayout: (HomeLayout) -> Unit,
-) {
-    SettingsGroup("Library") {
-        ChoiceSetting(
-            title = "Home layout",
-            supporting = when (state.homeLayout) {
-                HomeLayout.Big -> "Large picture cards on the library."
-                HomeLayout.Small -> "Denser rows with thumbnail, title, and status."
-            },
-            options = listOf(HomeLayout.Big to "Big", HomeLayout.Small to "Small"),
-            selected = state.homeLayout,
-            onSelect = onHomeLayout,
-            segmented = true,
         )
     }
 }

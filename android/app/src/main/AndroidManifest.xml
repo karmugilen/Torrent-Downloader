@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Not required: the player locks to landscape, multicast implies Wi-Fi,
+    <!-- Not required: landscape, multicast implies Wi-Fi,
          and TV devices lack touchscreens while phones lack Leanback. -->
     <uses-feature android:name="android.hardware.screen.landscape" android:required="false" />
     <uses-feature android:name="android.hardware.wifi" android:required="false" />
@@ -66,15 +66,6 @@
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
         </activity>
-
-        <activity
-            android:name=".PlayerActivity"
-            android:exported="false"
-            android:supportsPictureInPicture="true"
-            android:resizeableActivity="true"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|uiMode"
-            android:launchMode="singleTop"
-            android:theme="@style/Theme.Webtor.Player" />
 
         <activity
             android:name=".IncomingActivity"
