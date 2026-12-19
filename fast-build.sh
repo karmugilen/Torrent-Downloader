@@ -31,5 +31,5 @@ case "$MODE" in
 esac
 
 adb -s "$SERIAL" install -r "$APK"
-adb -s "$SERIAL" shell am start -n webtor.torrentdownloader/webtor.app.MainActivity
+adb -s "$SERIAL" shell am start -n com.karmugilen.torrentdownloader/kar.torrentdownloader.MainActivity
 echo "Installed $APK (localSigning sideload — not for GitHub/F-Droid)"

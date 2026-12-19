@@ -7,11 +7,11 @@ plugins {
 }
 
 android {
-    namespace = "webtor.seekprobe"
+    namespace = "kar.torrentdownloader.seekprobe"
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "webtor.seekprobe"
+        applicationId = "kar.torrentdownloader.seekprobe"
         minSdk = 26
         targetSdk = 34
         versionCode = 1

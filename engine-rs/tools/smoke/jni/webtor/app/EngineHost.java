@@ -1,4 +1,4 @@
-package webtor.app;
+package kar.torrentdownloader;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;

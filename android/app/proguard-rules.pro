@@ -1,5 +1,5 @@
--keep class webtor.app.EngineHost { *; }
--keep class webtor.app.WebtorApp { *; }
+-keep class kar.torrentdownloader.EngineHost { *; }
+-keep class kar.torrentdownloader.WebtorApp { *; }
 -keepclasseswithmembernames class * {
     native <methods>;
 }
