@@ -24,6 +24,8 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -43,6 +45,9 @@ fun AddSheet(
     destination: String = "Downloads/TorrentDownloader",
     existingEntry: DownloadEntry? = null, onOpenExisting: (() -> Unit)? = null,
     sourceFileName: String? = null,
+    defaultPeers: Int = Policy.settings.maxPeers.default,
+    onPeerLimit: ((Int?) -> Unit)? = null,
+    onSequential: ((Boolean) -> Unit)? = null,
 ) {
     val busy = draft?.busy == true
     BackHandler(enabled = !busy, onBack = onDismiss)
@@ -137,8 +142,10 @@ fun AddSheet(
             }
         },
     ) { insets ->
+        val addListState = androidx.compose.foundation.lazy.rememberLazyListState()
         LazyColumn(
-            Modifier.fillMaxSize().padding(insets),
+            Modifier.fillMaxSize().padding(insets).verticalSpringBounce { addListState.canScrollForward || addListState.canScrollBackward },
+            state = addListState,
             contentPadding = PaddingValues(horizontal = horizontalPad, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -150,6 +157,12 @@ fun AddSheet(
                     Text(message, Modifier.padding(14.dp), color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodyMedium)
                 }
             } }
+            if ((ready || canAddPending) && onPeerLimit != null && existingEntry == null) item(key = "peer-limit") {
+                PeerLimitCard(draft?.peerLimit, defaultPeers, enabled = !busy, onChange = onPeerLimit)
+            }
+            if ((ready || canAddPending) && onSequential != null && existingEntry == null) item(key = "sequential") {
+                SequentialCard(draft?.sequential == true, enabled = !busy, onChange = onSequential)
+            }
             if (ready) {
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -341,4 +354,75 @@ private fun fileKindLabel(name: String, path: String): String = when {
     name.isSubtitleName() || path.isSubtitleName() -> "Subtitle"
     name.isAudioName() || path.isAudioName() -> "Audio"
     else -> "Other"
+}
+
+/**
+ * Off (default): the swarm decides, rarest pieces first. On: pieces arrive in
+ * file order, start to end.
+ */
+@Composable
+private fun SequentialCard(checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
+        color = colors.surfaceContainer,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            Modifier
+                .toggleable(value = checked, enabled = enabled, role = androidx.compose.ui.semantics.Role.Checkbox, onValueChange = onChange)
+                .padding(start = 18.dp, end = 10.dp, top = 12.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Sequential download", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    if (checked) "Start to end, piece by piece" else "Off: peers decide the order (fastest)",
+                    style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+                )
+            }
+            Checkbox(checked = checked, onCheckedChange = null, enabled = enabled)
+        }
+    }
+}
+
+/**
+ * How many peers this one download may connect to. Starts at the Settings
+ * value; slide up for a busy swarm. Only this download changes.
+ */
+@Composable
+private fun PeerLimitCard(peerLimit: Int?, defaultPeers: Int, enabled: Boolean, onChange: (Int?) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val min = Policy.settings.maxPeers.min
+    val max = Policy.settings.maxPeers.max
+    val value = peerLimit ?: defaultPeers
+    var sliding by remember(value) { mutableFloatStateOf(value.toFloat()) }
+    Surface(shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp), color = colors.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Peer limit", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        if (peerLimit == null) "Settings default" else "Only for this download",
+                        style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+                    )
+                }
+                if (peerLimit != null) TextButton(onClick = { onChange(null) }, enabled = enabled) { Text("Reset") }
+                Surface(shape = androidx.compose.foundation.shape.RoundedCornerShape(50), color = colors.primaryContainer) {
+                    Text(
+                        "${sliding.toInt()}", Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelLarge, color = colors.onPrimaryContainer,
+                    )
+                }
+            }
+            Slider(
+                value = sliding,
+                onValueChange = { sliding = it },
+                onValueChangeFinished = { onChange(sliding.toInt()) },
+                valueRange = min.toFloat()..max.toFloat(),
+                enabled = enabled,
+                modifier = Modifier.semantics { contentDescription = "Peer limit for this download" },
+            )
+        }
+    }
 }

@@ -466,3 +466,43 @@ fn magnet_with_a_tracker_waits_for_metadata_before_supplementing() {
     assert!(!rec.trackerless);
     assert_eq!(rec.supplemental_trackers, 0);
 }
+
+#[test]
+fn per_torrent_peer_limit_overrides_and_survives_global_changes() {
+    let (_dir, server) = test_server();
+    let rec = add_torrent(&server);
+    let id = rec.read().id.clone();
+    let (status, body) = server.request("POST", "/peer-limit", &json!({"id": id, "maxPeers": 200}).to_string());
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    assert_eq!(rec.read().peer_limit, Some(200));
+    assert_eq!(rec.read().torrent.inner.max_established_conns.load(Ordering::Relaxed), 200);
+
+    // A new global limit does not override this torrent's own limit.
+    settings(&server, json!({"maxPeers": 88}));
+    assert_eq!(rec.read().torrent.inner.max_established_conns.load(Ordering::Relaxed), 200);
+
+    // Clearing it falls back to the global limit.
+    assert_eq!(server.request("POST", "/peer-limit", &json!({"id": id, "maxPeers": 0}).to_string()).0, 200);
+    assert_eq!(rec.read().peer_limit, None);
+    assert_eq!(rec.read().torrent.inner.max_established_conns.load(Ordering::Relaxed), 88);
+
+    // Out of range and unknown ids are rejected without changes.
+    assert_eq!(server.request("POST", "/peer-limit", &json!({"id": id, "maxPeers": 3}).to_string()).0, 400);
+    assert_eq!(server.request("POST", "/peer-limit", &json!({"id": "nope", "maxPeers": 50}).to_string()).0, 404);
+    assert_eq!(rec.read().peer_limit, None);
+}
+
+#[test]
+fn sequential_toggle_is_per_torrent_and_defaults_off() {
+    let (_dir, server) = test_server();
+    let rec = add_torrent(&server);
+    let id = rec.read().id.clone();
+    assert!(!rec.read().torrent.sequential());
+    let (status, body) = server.request("POST", "/sequential", &json!({"id": id, "on": true}).to_string());
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    assert!(rec.read().torrent.sequential());
+    assert_eq!(server.request("POST", "/sequential", &json!({"id": id, "on": false}).to_string()).0, 200);
+    assert!(!rec.read().torrent.sequential());
+    assert_eq!(server.request("POST", "/sequential", &json!({"id": id}).to_string()).0, 400);
+    assert_eq!(server.request("POST", "/sequential", &json!({"id": "nope", "on": true}).to_string()).0, 404);
+}

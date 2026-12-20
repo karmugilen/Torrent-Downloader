@@ -67,6 +67,10 @@ data class DownloadEntry(
     val transferStage: TransferStage? = null,
     val transferReason: String? = null,
     val directPlay: Boolean = false,
+    /** This download's own peer limit; null follows Settings. */
+    val peerLimit: Int? = null,
+    /** Pieces in file order; false lets the swarm decide (rarest first). */
+    val sequential: Boolean = false,
 ) {
     val total get() = files.filter { it.index in selected }.sumOf { it.length }
     val downloaded get() = files.filter { it.index in selected }.sumOf { (it.length * it.progress.coerceIn(0.0, 1.0)).toLong() }
@@ -667,6 +671,8 @@ class DownloadStorage(private val context: Context) {
                     .put("completionAck", e.completionAck)
                     .put("focusedFile", e.focusedFile)
                     .put("directPlay", e.directPlay)
+                    .put("peerLimit", e.peerLimit ?: 0)
+                    .put("sequential", e.sequential)
                     .put("isDeleting", e.isDeleting)
                     .put("lifecycleState", e.lifecycleState.name)
                     .put("selected", JSONArray(e.selected.toList()))
@@ -733,6 +739,8 @@ class DownloadStorage(private val context: Context) {
                 focusedFile = if (e.has("focusedFile") && !e.isNull("focusedFile")) e.optInt("focusedFile") else null,
                 downloadGroupUri = e.optString("downloadGroupUri", "").ifBlank { null },
                 directPlay = directPlay,
+                peerLimit = e.optInt("peerLimit", 0).takeIf { it > 0 },
+                sequential = e.optBoolean("sequential", false),
             )
             require(entry.key.isNotBlank()) { "Missing torrent identity" }
             require((!entry.metadataReady || entry.files.isNotEmpty()) && entry.files.map { it.index }.toSet().size == entry.files.size) { "Invalid torrent files" }

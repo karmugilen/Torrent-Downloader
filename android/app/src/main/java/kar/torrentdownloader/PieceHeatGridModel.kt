@@ -168,24 +168,31 @@ fun summarizePieceHeat(map: PieceTelemetry, buckets: List<NormalizedPieceBucket>
     )
 }
 
+/**
+ * How full a cell's "bucket" is, 0..1: verified selected pieces over selected
+ * pieces. The map draws this as a water level rising from the cell's bottom.
+ */
+fun pieceFillFraction(bucket: NormalizedPieceBucket): Float =
+    if (bucket.selected <= 0) 0f else (bucket.selectedVerified.toFloat() / bucket.selected).coerceIn(0f, 1f)
+
 fun pieceHeatLayout(bucketCount: Int): PieceHeatLayout {
     val count = bucketCount.coerceIn(0, MAX_PIECE_HEAT_CELLS)
-    // Ultra-dense map: more cubes in the same card width.
+    // Big cells so each one can visibly fill like a bucket of water.
     val columns = when {
         count <= 0 -> 1
-        count <= 64 -> 16
-        count <= 128 -> 24
-        else -> 32
+        count <= 64 -> 8
+        count <= 128 -> 12
+        else -> 16
     }
     val cellDp = when {
-        count <= 64 -> 8f
-        count <= 128 -> 6.5f
-        else -> 5f
+        count <= 64 -> 20f
+        count <= 128 -> 16f
+        else -> 12f
     }
     val gapDp = when {
-        count <= 64 -> 0.9f
-        count <= 128 -> 0.8f
-        else -> 0.75f
+        count <= 64 -> 3f
+        count <= 128 -> 2.5f
+        else -> 2f
     }
     val rows = if (count == 0) 0 else ceil(count / columns.toDouble()).toInt()
     return PieceHeatLayout(

@@ -1,21 +1,21 @@
 #!/usr/bin/env bash
-# Builds the Google Play App Bundle as torrentplayer.app (F-Droid and GitHub
-# ship kar.torrentdownloader), signed with the release key; see docs/PLAY_STORE.md.
-# Output: artifacts/*.aab
+# Builds the Google Play App Bundle as com.karmugilen.torrentdownloader,
+# signed with the dedicated release key; see docs/PLAY_STORE.md.
+# Output: artifacts/torrent-downloader-<version>.aab
 set -euo pipefail
-# Publishing is off in this copy until its own Play listing / F-Droid recipe exist.
-if [ "${ALLOW_PUBLISH:-0}" != 1 ]; then
-    echo "Torrent Downloader: publishing is disabled (set up Play/F-Droid first, then remove this guard)" >&2; exit 1
-fi
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+CRED="${TORRENT_DOWNLOADER_CRED:-$HOME/.config/torrent-downloader/credentials.env}"
 set -a
 # shellcheck disable=SC1090
-. "$HOME/.config/webtor/credentials.env"
+. "$CRED"
 set +a
+export ANDROID_HOME="${ANDROID_HOME:-$HOME/Android/Sdk}"
+export PATH="$HOME/.cargo/bin:$PATH" RUSTC_WRAPPER=
 NAME="$(sed -n 's/^ *versionName = "\(.*\)"$/\1/p' "$ROOT/android/app/build.gradle.kts")"
+mkdir -p "$ROOT/artifacts"
 cd "$ROOT/android"
-./gradlew -q clean :app:bundleRelease -Pwebtor.applicationId=com.karmugilen.torrentdownloader
-OUT="$ROOT/artifacts/torrent-player-$NAME.aab"
+./gradlew -q --no-configuration-cache clean :app:bundleRelease -Pwebtor.applicationId=com.karmugilen.torrentdownloader
+OUT="$ROOT/artifacts/torrent-downloader-$NAME.aab"
 cp app/build/outputs/bundle/release/app-release.aab "$OUT"
 keytool -printcert -jarfile "$OUT" | grep -m1 'SHA256:'
 echo "Built $OUT"

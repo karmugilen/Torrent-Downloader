@@ -1,1 +1,1 @@
-Stream and download torrents directly on Android with external media players.
+Fast, private BitTorrent downloader for Android with a native Rust engine.

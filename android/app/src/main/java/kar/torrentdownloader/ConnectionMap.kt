@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -48,55 +49,16 @@ internal class SwarmHud(colors: ColorScheme) {
 internal fun PeerConnection.connectionKey() = "$transport/$address"
 
 @Composable
-fun ConnectionMapSection(entry: DownloadEntry, client: EngineClient) {
-    val owner = LocalLifecycleOwner.current
-    var snapshot by remember(entry.key, entry.engineId) { mutableStateOf<TorrentConnections?>(null) }
-    var activity by remember(entry.key, entry.engineId) { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
-    var unavailable by remember(entry.key, entry.engineId) { mutableStateOf(false) }
+fun ConnectionMapSection(entry: DownloadEntry, swarm: SwarmState) {
     var worldView by rememberSaveable(entry.key) { mutableStateOf(true) }
-    LaunchedEffect(entry.key, entry.engineId, entry.paused, owner) {
-        snapshot = null
-        activity = emptyMap()
-        unavailable = false
-        val id = entry.engineId ?: return@LaunchedEffect
-        if (entry.paused) return@LaunchedEffect
-        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            var previous = emptyMap<String, PeerConnection>()
-            try {
-                while (true) {
-                    val result = withContext(Dispatchers.IO) {
-                        runCatching { client.connections(id) }.getOrNull()
-                    }
-                    activity = buildMap {
-                        result?.peers?.forEach { peer ->
-                            val key = peer.connectionKey()
-                            val before = previous[key] ?: return@forEach
-                            if (peer.downloaded > before.downloaded) put(key, true)
-                            else if (peer.uploaded > before.uploaded) put(key, false)
-                        }
-                    }
-                    previous = result?.peers.orEmpty().associateBy { it.connectionKey() }
-                    snapshot = result
-                    unavailable = result == null
-                    delay(1_000)
-                }
-            } finally {
-                snapshot = null
-                activity = emptyMap()
-            }
-        }
-    }
-    val peers = if (entry.paused || entry.engineId == null) emptyList() else snapshot?.peers.orEmpty()
-    val status = when {
-        entry.paused || snapshot?.paused == true -> "Paused · peers disconnected"
-        entry.engineId == null -> "No active torrent session"
-        unavailable -> "Connection map unavailable"
-        snapshot == null -> "Finding connections…"
-        peers.isEmpty() -> "Waiting for peers"
-        else -> swarmPeerSummary(peers)
-    }
+    val snapshot = swarm.snapshot
+    val activity = swarm.activity
+    val peers = swarm.peers
+    val status = swarm.status
     val connected = peers.isNotEmpty()
-    val hud = SwarmHud(MaterialTheme.colorScheme)
+    val colors = MaterialTheme.colorScheme
+    val hud = remember(colors) { SwarmHud(colors) }
+    val protocolCounts = remember(peers) { peers.groupingBy { it.transport }.eachCount().toSortedMap() }
     Surface(
         modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp),
         color = hud.background, border = BorderStroke(1.dp, hud.accent.copy(alpha = 0.18f)),
@@ -108,7 +70,7 @@ fun ConnectionMapSection(entry: DownloadEntry, client: EngineClient) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text("Swarm map", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Text(status, style = MaterialTheme.typography.bodySmall, color = hud.muted)
+                    Text(status, style = MaterialTheme.typography.bodySmall, color = hud.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Surface(color = hud.accent.copy(alpha = if (connected) 0.12f else 0.04f), shape = RoundedCornerShape(6.dp)) {
                     Text(
@@ -135,7 +97,7 @@ fun ConnectionMapSection(entry: DownloadEntry, client: EngineClient) {
             }
             if (connected) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    peers.groupingBy { it.transport }.eachCount().toSortedMap().forEach { (protocol, count) ->
+                    protocolCounts.forEach { (protocol, count) ->
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Box(Modifier.size(5.dp).background(hud.protocol(protocol), RoundedCornerShape(2.dp)))
                             Text(protocol, color = hud.muted, style = MaterialTheme.typography.labelSmall)
@@ -218,7 +180,8 @@ private fun HolepunchBlock(rows: List<Pair<String, Long>>, hud: SwarmHud) {
 
 @Composable
 private fun HudTab(label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    val hud = SwarmHud(MaterialTheme.colorScheme)
+    val colors = MaterialTheme.colorScheme
+    val hud = remember(colors) { SwarmHud(colors) }
     Box(
         modifier.background(if (selected) hud.accent.copy(alpha = 0.13f) else Color.Transparent, RoundedCornerShape(8.dp))
             .selectable(selected = selected, role = Role.Tab, onClick = onClick).heightIn(min = 48.dp).padding(horizontal = 8.dp, vertical = 10.dp),

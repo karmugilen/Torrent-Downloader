@@ -657,6 +657,18 @@ impl Torrent {
         self.inner.seeding.load(Ordering::Relaxed)
     }
 
+    /// Background pieces in file order (`true`) or rarest first (`false`).
+    pub fn set_sequential(&self, on: bool) {
+        if self.inner.sequential.swap(on, Ordering::Relaxed) != on {
+            // Bumps the pieces generation so the cached order is rebuilt.
+            drop(self.inner.pieces_mut());
+        }
+    }
+
+    pub fn sequential(&self) -> bool {
+        self.inner.sequential.load(Ordering::Relaxed)
+    }
+
     pub fn download_all(&self) {
         self.inner
             .download_all_requested

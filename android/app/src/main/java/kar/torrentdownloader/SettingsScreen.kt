@@ -122,6 +122,8 @@ fun SettingsScreen(
     onPauseOnLowBattery: (Boolean) -> Unit = {},
     onHomeLayout: (HomeLayout) -> Unit = {},
     onTrackerDns: (TrackerDnsMode, String) -> Unit = { _, _ -> },
+    /** Reached from the bottom pill: no back arrow on the hub, room for the pill. */
+    topLevel: Boolean = false,
 ) {
     var openCategory by remember { mutableStateOf<SettingsCategory?>(null) }
     val handleBack: () -> Unit = {
@@ -149,7 +151,7 @@ fun SettingsScreen(
                     )
                 },
                 navigationIcon = {
-                    IconButton(
+                    if (!topLevel || (!twoPane && openCategory != null)) IconButton(
                         onClick = effectiveBack,
                         modifier = Modifier.tvFocusRing(shape = androidx.compose.foundation.shape.CircleShape),
                     ) {
@@ -165,8 +167,10 @@ fun SettingsScreen(
         },
     ) { padding ->
         val categoryContent: @Composable (SettingsCategory, Modifier, PaddingValues) -> Unit = { current, mod, contentPad ->
+            val catListState = androidx.compose.foundation.lazy.rememberLazyListState()
             LazyColumn(
-                modifier = mod,
+                state = catListState,
+                modifier = mod.verticalSpringBounce { catListState.canScrollForward || catListState.canScrollBackward },
                 contentPadding = contentPad,
                 verticalArrangement = Arrangement.spacedBy(24.dp),
             ) {
@@ -283,13 +287,13 @@ fun SettingsScreen(
                 SettingsHub(
                     modifier = Modifier.weight(0.38f).fillMaxSize(),
                     selected = active,
-                    contentPadding = PaddingValues(start = horizontalPad, end = 4.dp, top = 8.dp, bottom = 40.dp),
+                    contentPadding = PaddingValues(start = horizontalPad, end = 4.dp, top = 8.dp, bottom = if (topLevel) 40.dp + NavPillClearance else 40.dp),
                     onSelect = { openCategory = it },
                 )
                 categoryContent(
                     active,
                     Modifier.weight(0.62f).fillMaxSize(),
-                    PaddingValues(start = 4.dp, end = horizontalPad, top = 8.dp, bottom = 40.dp),
+                    PaddingValues(start = 4.dp, end = horizontalPad, top = 8.dp, bottom = if (topLevel) 40.dp + NavPillClearance else 40.dp),
                 )
             }
         } else {
@@ -298,14 +302,14 @@ fun SettingsScreen(
                 SettingsHub(
                     modifier = Modifier.fillMaxSize().padding(padding),
                     selected = null,
-                    contentPadding = PaddingValues(start = horizontalPad, end = horizontalPad, top = 8.dp, bottom = 40.dp),
+                    contentPadding = PaddingValues(start = horizontalPad, end = horizontalPad, top = 8.dp, bottom = if (topLevel) 40.dp + NavPillClearance else 40.dp),
                     onSelect = { openCategory = it },
                 )
             } else {
                 categoryContent(
                     current,
                     Modifier.fillMaxSize().padding(padding),
-                    PaddingValues(start = horizontalPad, end = horizontalPad, top = 8.dp, bottom = 40.dp),
+                    PaddingValues(start = horizontalPad, end = horizontalPad, top = 8.dp, bottom = if (topLevel) 40.dp + NavPillClearance else 40.dp),
                 )
             }
         }
@@ -335,8 +339,10 @@ private fun SettingsHub(
     contentPadding: PaddingValues = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 40.dp),
     onSelect: (SettingsCategory) -> Unit,
 ) {
+    val hubListState = androidx.compose.foundation.lazy.rememberLazyListState()
     LazyColumn(
-        modifier = modifier,
+        state = hubListState,
+        modifier = modifier.verticalSpringBounce { hubListState.canScrollForward || hubListState.canScrollBackward },
         contentPadding = contentPadding,
         verticalArrangement = Arrangement.spacedBy(24.dp),
     ) {
@@ -993,6 +999,6 @@ private fun ValueBadge(text: String) {
     )
 }
 
-private const val PRIVACY_POLICY_URL = "https://github.com/karmugilen/Torrent-Downloader/blob/main/PRIVACY.md"
+private const val PRIVACY_POLICY_URL = "https://gist.github.com/karmugilen/7ed203739819be1a00d5522c58915562"
 private const val SOURCE_CODE_URL = "https://github.com/karmugilen/Torrent-Downloader"
 private const val NOTICES_URL = "https://github.com/karmugilen/Torrent-Downloader/blob/main/NOTICE.md"

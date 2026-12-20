@@ -37,7 +37,8 @@ internal fun ConnectionReactor(
     upload: String,
     modifier: Modifier = Modifier,
 ) {
-    val hud = SwarmHud(MaterialTheme.colorScheme)
+    val colors = MaterialTheme.colorScheme
+    val hud = remember(colors) { SwarmHud(colors) }
     val reducedEffects = LocalReducedEffects.current
     val groups = remember(peers) {
         peers.groupBy { it.transport }
@@ -94,13 +95,15 @@ internal fun ConnectionReactor(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 groups.forEach { (transport, groupPeers) ->
-                    ProtocolGroupSection(
-                        transport = transport,
-                        peers = groupPeers,
-                        activity = activity,
-                        hud = hud,
-                        reducedEffects = reducedEffects,
-                    )
+                    key(transport) {
+                        ProtocolGroupSection(
+                            transport = transport,
+                            peers = groupPeers,
+                            activity = activity,
+                            hud = hud,
+                            reducedEffects = reducedEffects,
+                        )
+                    }
                 }
             }
         }
@@ -223,14 +226,16 @@ private fun ProtocolGroupSection(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             displayedPeers.forEach { peer ->
-                val peerTransfer = activity[peer.connectionKey()]
-                RectangularPeerTile(
-                    peer = peer,
-                    transferring = peerTransfer,
-                    protocolColor = protocolColor,
-                    hud = hud,
-                    reducedEffects = reducedEffects,
-                )
+                key(peer.connectionKey()) {
+                    val peerTransfer = activity[peer.connectionKey()]
+                    RectangularPeerTile(
+                        peer = peer,
+                        transferring = peerTransfer,
+                        protocolColor = protocolColor,
+                        hud = hud,
+                        reducedEffects = reducedEffects,
+                    )
+                }
             }
         }
     }

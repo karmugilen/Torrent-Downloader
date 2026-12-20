@@ -12,10 +12,16 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalOverscrollConfiguration
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.AlertDialog
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.material3.Text
@@ -125,12 +131,16 @@ class MainActivity : ComponentActivity() {
                 owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { session.ui.collect { value = it } }
             }
             val screenStates = rememberSaveableStateHolder()
+            // One clock for every speed graph in the app.
+            SpeedHistory.Sampler { session.ui.value.library }
+            @OptIn(ExperimentalFoundationApi::class)
             GaleTheme(
                 dark = state.darkTheme,
                 theme = state.appTheme,
                 reducedEffects = state.reducedEffects,
                 dynamicColors = state.dynamicColors,
             ) {
+                CompositionLocalProvider(LocalOverscrollConfiguration provides null) {
                 ThemedScreenContainer {
                     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                         if (!state.addSheetOpen) screenStates.SaveableStateProvider(if (state.screen == Screen.Files) "files:${state.openTorrentKey}" else state.screen.name) {
@@ -184,6 +194,7 @@ class MainActivity : ComponentActivity() {
                                 onDownloadRateKiB = session::setDownloadRateKiB,
                                 onPauseOnLowBattery = session::setPauseOnLowBattery,
                                 onHomeLayout = session::setHomeLayout,
+                                topLevel = !LocalIsTv.current,
                             )
                             Screen.Files -> {
                                 val entry = state.library.find { it.key == state.openTorrentKey }
@@ -198,11 +209,32 @@ class MainActivity : ComponentActivity() {
                                     onResume = { session.resume(entry) },
                                     onDrop = { session.drop(entry) },
                                     onDelete = { session.requestDelete(entry) },
+                                    onSetFiles = { indices, select -> session.setDownloadFiles(entry.key, indices, select) },
+                                    defaultPeers = state.maxPeers,
+                                    onSequential = { on -> session.setEntrySequential(entry.key, on) },
+                                    onPeerLimit = { limit -> session.setEntryPeerLimit(entry.key, limit) },
                                 )
                             }
                             Screen.Library -> LibraryLayer(state)
                         }
                         }
+                    if (!state.networkAsked && !state.addSheetOpen && !LocalIsTv.current) {
+                        WifiOnlyDialog(onDone = session::answerNetworkQuestion)
+                    }
+                    // Floating pill: Downloads ↔ Settings on phones and tablets (TV keeps the menu).
+                    val showPill = !state.addSheetOpen && !LocalIsTv.current &&
+                        (state.screen == Screen.Library || state.screen == Screen.Settings ||
+                            (state.screen == Screen.Files && state.library.none { it.key == state.openTorrentKey }))
+                    if (showPill) androidx.compose.foundation.layout.Box(
+                        androidx.compose.ui.Modifier.fillMaxSize().navigationBarsPadding().padding(bottom = 12.dp),
+                        contentAlignment = androidx.compose.ui.Alignment.BottomCenter,
+                    ) {
+                        AppNavPill(
+                            current = if (state.screen == Screen.Settings) Screen.Settings else Screen.Library,
+                            onDownloads = session::closeSettings,
+                            onSettings = session::openSettings,
+                        )
+                    }
                     if (state.addSheetOpen) {
                         val prefetch = state.prepare?.takeIf {
                             it.source == state.magnetDraft.trim() ||
@@ -231,6 +263,9 @@ class MainActivity : ComponentActivity() {
                             onSelectNone = session::selectNoFiles,
                             onDownload = session::startDownload,
                             existingEntry = existing,
+                            defaultPeers = state.maxPeers,
+                            onPeerLimit = session::setPreparePeerLimit,
+                            onSequential = session::setPrepareSequential,
                             onOpenExisting = existing?.let {
                                 {
                                     session.closeAddSheet()
@@ -256,6 +291,7 @@ class MainActivity : ComponentActivity() {
                     state.diagnosticsPreview?.let { report ->
                         AlertDialog(onDismissRequest = session::closeDiagnostics, title = { androidx.compose.material3.Text("Diagnostics preview") }, text = { androidx.compose.material3.Text(report) }, confirmButton = { androidx.compose.material3.TextButton(onClick = session::shareDiagnostics) { androidx.compose.material3.Text("Share") } }, dismissButton = { androidx.compose.material3.TextButton(onClick = session::closeDiagnostics) { androidx.compose.material3.Text("Close") } })
                     }
+                }
                 }
                 }
             }

@@ -367,6 +367,16 @@ class EngineClient(
             .put("storageMode", storageMode).put("streamCacheBytes", streamCacheBytes))
     }
 
+    /** This torrent's own peer cap (8–500); null or 0 follows the app-wide limit. */
+    fun setPeerLimit(id: String, maxPeers: Int?) {
+        post("/peer-limit", JSONObject().put("id", id).put("maxPeers", maxPeers ?: 0))
+    }
+
+    /** File order (`true`) or rarest first, chosen by the swarm (`false`). */
+    fun setSequential(id: String, on: Boolean) {
+        post("/sequential", JSONObject().put("id", id).put("on", on))
+    }
+
     fun select(id: String, selected: Set<Int>, descriptors: List<Int?>? = null) {
         post("/select", JSONObject().put("id", id).put("selected", JSONArray(selected.toList())).apply {
             if (descriptors != null) {

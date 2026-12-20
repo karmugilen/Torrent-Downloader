@@ -204,6 +204,7 @@ class LibrarySession(
                         dnsMode = TrackerDnsMode.parse(settings.getString("trackerDnsMode", TrackerDnsMode.System.id)),
                         dnsCustom = settings.getString("trackerDnsCustom", "").orEmpty(),
                         networkPolicy = savedNetworkPolicy(),
+                        networkAsked = settings.getBoolean("networkAsked", false),
                         idleDropMinutes = settings.getInt("idleDropMinutes", defaults.idleDropMinutes).coerceIn(Policy.settings.idleDropMinutes.min, Policy.settings.idleDropMinutes.max),
                         pauseOnLowBattery = pauseOnLowBattery,
                         batteryPaused = pauseOnLowBattery && batteryPercent in 0..Policy.settings.pauseOnLowBattery.batteryPercent && !batteryCharging,
@@ -412,6 +413,13 @@ class LibrarySession(
             }
         }
     }
+    /** First run: the user picked whether torrents may use mobile data. Asked once. */
+    fun answerNetworkQuestion(wifiOnly: Boolean) {
+        settings.edit().putBoolean("networkAsked", true).apply()
+        _ui.update { it.copy(networkAsked = true) }
+        setNetworkPolicy(if (wifiOnly) TransferNetworkPolicy.WIFI_ONLY else TransferNetworkPolicy.ANY)
+    }
+
     fun setNetworkPolicy(policy: TransferNetworkPolicy) {
         settings.edit().putString("networkPolicy", policy.name).apply()
         updateNetworkState(networkSnapshot, policy)
@@ -864,6 +872,53 @@ class LibrarySession(
         }
     }
 
+    /** Peer limit for the download being added; null follows Settings. */
+    fun setPreparePeerLimit(value: Int?) {
+        val n = value?.coerceIn(Policy.settings.maxPeers.min, Policy.settings.maxPeers.max)
+        _ui.update { state -> state.copy(prepare = state.prepare?.copy(peerLimit = n.takeIf { it != state.maxPeers })) }
+    }
+
+    /** Download pieces in file order for the download being added. */
+    fun setPrepareSequential(on: Boolean) {
+        _ui.update { state -> state.copy(prepare = state.prepare?.copy(sequential = on)) }
+    }
+
+    /** Download pieces in file order for an already-added download. */
+    fun setEntrySequential(key: String, on: Boolean) {
+        val entry = _ui.value.library.find { it.key == key } ?: return
+        if (entry.sequential == on) return
+        patch(key) { it.copy(sequential = on) }
+        val engineId = entry.engineId
+        scope.launch {
+            persist()
+            if (engineId != null) runCatching { withContext(io) { client.setSequential(engineId, on) } }
+        }
+    }
+
+    /** Per-download peer limit for an already-added download; null follows Settings. */
+    fun setEntryPeerLimit(key: String, limit: Int?) {
+        val normalized = limit?.coerceIn(Policy.settings.maxPeers.min, Policy.settings.maxPeers.max)
+        val state = _ui.value
+        val entry = state.library.find { it.key == key } ?: return
+        val stored = normalized?.takeIf { it != state.maxPeers }
+        if (entry.peerLimit == stored) return
+        patch(key) { it.copy(peerLimit = stored) }
+        val engineId = entry.engineId
+        scope.launch {
+            persist()
+            if (engineId != null) runCatching { withContext(io) { client.setPeerLimit(engineId, stored) } }
+        }
+    }
+
+    /**
+     * Tell the engine about a download's own options: its peer limit (no-op when
+     * it follows Settings) and sequential order (off is the engine default).
+     */
+    private suspend fun applyPeerLimit(engineId: String, limit: Int?, sequential: Boolean = false) {
+        if (limit != null) runCatching { withContext(io) { client.setPeerLimit(engineId, limit) } }
+        if (sequential) runCatching { withContext(io) { client.setSequential(engineId, true) } }
+    }
+
     fun toggleFile(index: Int) {
         _ui.update { state ->
             val draft = state.prepare ?: return@update state
@@ -900,22 +955,35 @@ class LibrarySession(
 
     /** Change selection for an already committed torrent from its details page. */
     fun toggleDownloadFile(entryKey: String, index: Int) {
+        val current = _ui.value.library.find { it.key == entryKey } ?: return
+        setDownloadFiles(entryKey, setOf(index), select = index !in current.selected)
+    }
+
+    /**
+     * Select or skip several files of a committed torrent at once (a folder, or
+     * all files), with a single engine call.
+     */
+    fun setDownloadFiles(entryKey: String, indices: Set<Int>, select: Boolean) {
         scope.launchCommand {
             if (isShuttingDown.get()) return@launchCommand
             val current = _ui.value.library.find { it.key == entryKey } ?: return@launchCommand
             if (current.isDeleting || current.controlsBusy() || !current.metadataReady) return@launchCommand
-            val file = current.files.find { it.index == index } ?: return@launchCommand
-            val selecting = index !in current.selected
-            val next = if (selecting) current.selected + index else current.selected - index
+            val known = current.files.map { it.index }.toSet()
+            val targets = indices.filter { it in known }.toSet()
+            val next = if (select) current.selected + targets else current.selected - targets
+            if (next == current.selected) return@launchCommand
             val generation = current.generation + 1
             patch(entryKey) { it.copy(generation = generation, error = null) }
-            var addedFile: SavedFile? = null
+            val added = mutableMapOf<Int, SavedFile>()
             try {
-                val effectiveFiles = if (!current.directPlay && selecting && file.uri.isNullOrBlank()) {
-                    // Allocate the destination only when the user requests the
-                    // file. The operation is reversible if /select fails.
-                    withContext(io) { storage.createAdditionalFile(current, file) }.also { addedFile = it }
-                    current.files.map { if (it.index == index) addedFile!! else it }
+                val effectiveFiles = if (!current.directPlay && select) {
+                    // Allocate destinations only when the user requests the
+                    // files. The operation is reversible if /select fails.
+                    current.files.map { file ->
+                        if (file.index in targets && file.index !in current.selected && file.uri.isNullOrBlank()) {
+                            withContext(io) { storage.createAdditionalFile(current, file) }.also { added[file.index] = it }
+                        } else file
+                    }
                 } else current.files
                 val id = current.engineId
                 if (id != null) {
@@ -931,7 +999,7 @@ class LibrarySession(
                     if (it.generation != generation) it
                     else {
                         val updated = it.copy(
-                            files = if (addedFile == null) it.files else it.files.map { f -> if (f.index == index) addedFile!! else f },
+                            files = if (added.isEmpty()) it.files else it.files.map { f -> added[f.index] ?: f },
                             selected = next,
                             error = null,
                         )
@@ -950,7 +1018,7 @@ class LibrarySession(
                 reconcileTransferState()
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
-                addedFile?.let { runCatching { withContext(io) { storage.deleteFiles(listOf(it)) } } }
+                if (added.isNotEmpty()) runCatching { withContext(io) { storage.deleteFiles(added.values.toList()) } }
                 patch(entryKey) { it.copy(error = readableError(t)) }
             }
         }
@@ -1020,6 +1088,8 @@ class LibrarySession(
                         lifecycleState = EntryLifecycleState.DOWNLOADING,
                         metadataReady = false,
                         autoSelect = true,
+                        peerLimit = draft.peerLimit,
+                        sequential = draft.sequential,
                     )
                     _ui.update {
                         it.copy(
@@ -1034,6 +1104,7 @@ class LibrarySession(
                     // The draft prefetch may be in waitReady; it must not own or
                     // remove this now committed engine record.
                     prefetchJob?.cancel()
+                    applyPeerLimit(draft.engineId, draft.peerLimit, draft.sequential)
                     persist()
                     syncService(force = true)
                     reconcileTransferState()
@@ -1074,6 +1145,8 @@ class LibrarySession(
                     status = torrent,
                     lifecycleState = EntryLifecycleState.PREPARING,
                     metadataReady = true,
+                    peerLimit = draft.peerLimit,
+                    sequential = draft.sequential,
                 )
                 // Render the accepted download before any storage or engine I/O. The
                 // provisional entry is not persisted until configuration succeeds.
@@ -1102,6 +1175,7 @@ class LibrarySession(
                             val descriptors = if (directPlay) List<Int?>(created.size) { null } else descriptorsFor(created, pfds, draft.selected)
                             refreshAutoRamCache()
                             withContext(io) { client.configure(draft.engineId, descriptors, draft.selected, if (directPlay) "stream" else "download", directPlayMemoryBytes()) }
+                            applyPeerLimit(draft.engineId, draft.peerLimit, draft.sequential)
                         } finally {
                             pfds.forEach { runCatching { it?.close() } }
                         }
@@ -1198,7 +1272,8 @@ class LibrarySession(
 
     fun resumeBatch(keys: Set<String>) {
         keys.forEach { key ->
-            _ui.value.library.find { it.key == key }?.let { resume(it) }
+            // "Resume all" continues downloads; finished ones are seeded only by their own Play button.
+            _ui.value.library.find { it.key == key && !it.complete }?.let { resume(it) }
         }
     }
 
@@ -1292,8 +1367,13 @@ class LibrarySession(
             if (!beginUserWork()) return@launchCommand
 
             val current = _ui.value.library.find { it.key == entry.key } ?: return@launchCommand
-            if (current.isDeleting || current.complete) return@launchCommand
-            if (requiresFileSelectionForResume(current)) {
+            if (current.isDeleting || (current.complete && current.directPlay)) return@launchCommand
+            // Play on a finished download means "seed it again"; that needs seeding on.
+            if (current.complete && !_ui.value.seedingEnabled) {
+                _ui.update { it.copy(message = "Turn on seeding in Settings › Seeding to share this download.") }
+                return@launchCommand
+            }
+            if (!current.complete && requiresFileSelectionForResume(current)) {
                 _ui.update { it.copy(message = "Select at least one file to resume this download.") }
                 return@launchCommand
             }
@@ -1348,7 +1428,7 @@ class LibrarySession(
     }
 
     /** Applies resume independently to each selected entry; failures remain on that row. */
-    fun resumeAll(entries: List<DownloadEntry>) = entries.forEach { resume(it) }
+    fun resumeAll(entries: List<DownloadEntry>) = entries.filterNot { it.complete }.forEach { resume(it) }
 
     fun stop(entry: DownloadEntry) {
         scope.launchCommand {
@@ -1559,7 +1639,7 @@ class LibrarySession(
                 playbackDataBlock(_ui.value.batteryPaused, _ui.value.networkAllowed, _ui.value.networkReason)?.let { error(it) }
                 val status = withContext(io) { client.torrent(id) }
                 if (status.checking) {
-                    applyStatus(status, current.key, current.generation)
+                    applyStatuses(listOf(StatusTarget(current.key, id, current.generation) to status))
                     persist()
                     syncService()
                     _ui.update { it.copy(message = "Checking saved data. Play will be available when the check finishes.") }
@@ -2457,6 +2537,7 @@ class LibrarySession(
                             // generation check and native configure are thus a
                             // single serialized state transition.
                             withContext(io) { client.configure(entry.engineId!!, descriptors, selected) }
+                            applyPeerLimit(entry.engineId!!, entry.peerLimit, entry.sequential)
                             val latest = _ui.value.library.find { it.key == entry.key }
                             if (latest != null && restoreStillApplies(
                                     latest.generation,
@@ -2558,6 +2639,7 @@ class LibrarySession(
                 client.addSavedDownload(current).also { addedId = it.id }
             }
             recentlyInvalidatedIds.remove(added.id)
+            applyPeerLimit(added.id, current.peerLimit, current.sequential)
 
             if (!current.metadataReady && current.files.isEmpty()) {
                 // Metadata may require a peer and can take an arbitrary amount
@@ -2607,6 +2689,7 @@ class LibrarySession(
                 val descriptors = if (current.directPlay) List<Int?>(effectiveFiles.size) { null } else descriptorsFor(effectiveFiles, pfds, current.selected)
                 refreshAutoRamCache()
                 withContext(io) { client.configure(added.id, descriptors, current.selected, if (current.directPlay) "stream" else "download", directPlayMemoryBytes()) }
+                applyPeerLimit(added.id, current.peerLimit, current.sequential)
             } catch (e: EngineException) {
                 if (e.message?.contains("already configured", ignoreCase = true) != true) throw e
             } finally {
@@ -2778,24 +2861,12 @@ class LibrarySession(
             }
             val prepareTarget = if (engineChanged && prefetchJob?.isActive != true) state.prepare?.engineId else null
 
-            var changed = false
-            var completed = false
+            val fetched = ArrayList<Pair<StatusTarget, TorrentStatus>>(targets.size)
             for (target in targets) {
                 if (isShuttingDown.get()) break
                 try {
                     val t = withContext(io) { client.torrent(target.engineId) }
-                    val current = _ui.value.library.find { it.key == target.key }
-                    if (current != null && current.engineId == target.engineId && current.generation == target.generation && !current.isDeleting) {
-                        val beforeDownloaded = current.downloaded
-                        applyStatus(t, target.key, target.generation)
-                        val after = _ui.value.library.find { it.key == target.key }
-                        if (after != null && shouldDropIdleDirectPlay(after, t, _ui.value.idleDropMinutes)) drop(after, idle = true)
-                        if (after != null && !after.metadataReady && t.ready && t.files.isNotEmpty()) {
-                            schedulePendingMaterialization(after, t)
-                        }
-                        if (after != null && after.downloaded != beforeDownloaded) changed = true
-                        if (after?.complete == true && current.complete != true) completed = true
-                    }
+                    fetched += target to t
                 } catch (e: EngineException) {
                     val current = _ui.value.library.find { it.key == target.key }
                     val isIntentional = current == null ||
@@ -2816,6 +2887,20 @@ class LibrarySession(
                 } catch (_: Throwable) {
                 }
             }
+            var changed = false
+            var completed = false
+            if (fetched.isNotEmpty()) {
+                val batchResult = applyStatuses(fetched)
+                changed = batchResult.changed
+                completed = batchResult.completedEntries.isNotEmpty()
+                batchResult.completedEntries.forEach { done ->
+                    PlayService.notifyCompleted(app, done)
+                }
+                batchResult.toDropIdle.forEach { drop(it, idle = true) }
+                batchResult.toMaterialize.forEach { (after, status) ->
+                    schedulePendingMaterialization(after, status)
+                }
+            }
             if (prepareTarget != null && !isShuttingDown.get()) {
                 try {
                     val t = withContext(io) { client.torrent(prepareTarget) }
@@ -2834,50 +2919,73 @@ class LibrarySession(
         }
     }
 
-    private fun applyStatus(t: TorrentStatus, key: String, generation: Long) {
-        var completed: DownloadEntry? = null
+    private data class StatusBatchResult(
+        val changed: Boolean,
+        val completedEntries: List<DownloadEntry>,
+        val toDropIdle: List<DownloadEntry>,
+        val toMaterialize: List<Pair<DownloadEntry, TorrentStatus>>,
+    )
+
+    private fun applyStatuses(batch: List<Pair<StatusTarget, TorrentStatus>>): StatusBatchResult {
+        var changed = false
+        val completedEntries = mutableListOf<DownloadEntry>()
+        val toDropIdle = mutableListOf<DownloadEntry>()
+        val toMaterialize = mutableListOf<Pair<DownloadEntry, TorrentStatus>>()
         _ui.update { state ->
-            val idx = state.library.indexOfFirst { it.key == key }
-            if (idx < 0) return@update state
-            val entry = state.library[idx]
-            if (entry.generation != generation || entry.isDeleting) return@update state
-            val files = entry.files.map { f ->
-                val tf = t.files.find { it.index == f.index }
-                // Keep the saved progress visible while rechecking. Only the
-                // final verified result may correct it (e.g. after corruption).
-                if (tf != null && !t.checking) {
-                    f.copy(
-                        progress = tf.progress,
-                        verifiedBytes = tf.verifiedBytes.coerceIn(0L, f.length.coerceAtLeast(0L)),
-                    )
-                } else {
-                    f
+            var updated: MutableList<DownloadEntry>? = null
+            val library = state.library
+            for ((target, t) in batch) {
+                val list = updated ?: library
+                val idx = list.indexOfFirst { it.key == target.key }
+                if (idx < 0) continue
+                val entry = list[idx]
+                if (entry.engineId != target.engineId || entry.generation != target.generation || entry.isDeleting) continue
+                val files = entry.files.map { f ->
+                    val tf = t.files.find { it.index == f.index }
+                    // Keep the saved progress visible while rechecking. Only the
+                    // final verified result may correct it (e.g. after corruption).
+                    if (tf != null && !t.checking) {
+                        f.copy(
+                            progress = tf.progress,
+                            verifiedBytes = tf.verifiedBytes.coerceIn(0L, f.length.coerceAtLeast(0L)),
+                        )
+                    } else {
+                        f
+                    }
                 }
+                val lifecycleState = when {
+                    t.error != null -> EntryLifecycleState.ERROR
+                    !entry.metadataReady -> if (t.paused) EntryLifecycleState.PAUSED else EntryLifecycleState.DOWNLOADING
+                    entry.selected.isEmpty() -> EntryLifecycleState.STOPPED
+                    !entry.directPlay && !t.checking && files.filter { it.index in entry.selected }.all { it.isVerifiedComplete } -> EntryLifecycleState.COMPLETED
+                    t.paused -> EntryLifecycleState.PAUSED
+                    else -> EntryLifecycleState.DOWNLOADING
+                }
+                var next = entry.copy(
+                    files = files,
+                    status = t,
+                    paused = entry.paused,
+                    lifecycleState = lifecycleState,
+                    error = t.error?.let { readableError(it) },
+                    title = t.name?.takeIf { it.isNotBlank() } ?: entry.title,
+                )
+                val decision = decideTransfer(next.asTransferInput(state))
+                if (decision.stage != next.transferStage || decision.visibleReason != next.transferReason) {
+                    next = next.copy(transferStage = decision.stage, transferReason = decision.visibleReason)
+                }
+                if (shouldNotifyCompletion(entry, next)) {
+                    next = next.copy(completionAck = next.generation)
+                    completedEntries += next
+                }
+                if (next.downloaded != entry.downloaded) changed = true
+                if (shouldDropIdleDirectPlay(next, t, state.idleDropMinutes)) toDropIdle += next
+                if (!next.metadataReady && t.ready && t.files.isNotEmpty()) toMaterialize += next to t
+                if (updated == null) updated = library.toMutableList()
+                updated[idx] = next
             }
-            val lifecycleState = when {
-                t.error != null -> EntryLifecycleState.ERROR
-                !entry.metadataReady -> if (t.paused) EntryLifecycleState.PAUSED else EntryLifecycleState.DOWNLOADING
-                entry.selected.isEmpty() -> EntryLifecycleState.STOPPED
-                !entry.directPlay && !t.checking && files.filter { it.index in entry.selected }.all { it.isVerifiedComplete } -> EntryLifecycleState.COMPLETED
-                t.paused -> EntryLifecycleState.PAUSED
-                else -> EntryLifecycleState.DOWNLOADING
-            }
-            val next = entry.copy(
-                files = files,
-                status = t,
-                paused = entry.paused,
-                lifecycleState = lifecycleState,
-                error = t.error?.let { readableError(it) },
-                title = t.name?.takeIf { it.isNotBlank() } ?: entry.title,
-            )
-            if (shouldNotifyCompletion(entry, next)) completed = next.copy(completionAck = next.generation)
-            state.copy(library = state.library.toMutableList().also { it[idx] = next })
+            if (updated == null) state else state.copy(library = updated)
         }
-        completed?.let { done ->
-            patch(key) { if (it.generation == done.generation) done else it }
-            scope.launch { persist(); PlayService.notifyCompleted(app, done) }
-        }
-        scope.launch { mutex.withLock { reconcileTransferState() } }
+        return StatusBatchResult(changed, completedEntries, toDropIdle, toMaterialize)
     }
 
     private fun savedNetworkPolicy(): TransferNetworkPolicy = settings
@@ -2897,15 +3005,20 @@ class LibrarySession(
      */
     private fun reconcileTransferState() {
         _ui.update { current ->
-            current.copy(
-                library = current.library.map { entry ->
-                    val decision = decideTransfer(entry.asTransferInput(current))
+            var changed = false
+            val next = current.library.map { entry ->
+                val decision = decideTransfer(entry.asTransferInput(current))
+                if (decision.stage == entry.transferStage && decision.visibleReason == entry.transferReason) {
+                    entry
+                } else {
+                    changed = true
                     entry.copy(
                         transferStage = decision.stage,
                         transferReason = decision.visibleReason,
                     )
-                },
-            )
+                }
+            }
+            if (changed) current.copy(library = next) else current
         }
     }
 

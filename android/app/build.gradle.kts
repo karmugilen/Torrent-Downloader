@@ -205,6 +205,10 @@ android {
     }
 }
 
+composeCompiler {
+    stabilityConfigurationFile = layout.projectDirectory.file("compose-stability.conf")
+}
+
 // Stamp versionName + SDK/NDK paths. Inlined (not a helper) so configuration
 // cache can serialize these Exec tasks.
 buildRustEngine.configure {

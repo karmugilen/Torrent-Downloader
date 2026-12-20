@@ -124,25 +124,35 @@ class PieceHeatGridModelTest {
     @Test
     fun layoutBandsForSmallAndLargeBucketCounts() {
         val tiny = pieceHeatLayout(12)
-        assertEquals(16, tiny.columns)
-        assertEquals(1, tiny.rows)
-        assertTrue(tiny.cellDp <= 8f)
+        assertEquals(8, tiny.columns)
+        assertEquals(2, tiny.rows)
+        assertTrue(tiny.cellDp >= 16f)
         assertTrue(tiny.heightDp > 0f)
 
         val mid = pieceHeatLayout(100)
-        assertEquals(24, mid.columns)
-        assertEquals(5, mid.rows)
+        assertEquals(12, mid.columns)
+        assertEquals(9, mid.rows)
 
         val large = pieceHeatLayout(256)
-        assertEquals(32, large.columns)
-        assertEquals(8, large.rows)
+        assertEquals(16, large.columns)
+        assertEquals(16, large.rows)
         assertEquals(256, large.cellCount)
-        assertEquals(5f, large.cellDp, 0.01f)
+        assertEquals(12f, large.cellDp, 0.01f)
 
         val capped = pieceHeatLayout(999)
-        assertEquals(32, capped.columns)
+        assertEquals(16, capped.columns)
         assertEquals(MAX_PIECE_HEAT_CELLS, capped.cellCount)
         assertEquals(0, pieceHeatLayout(0).cellCount)
+    }
+
+    @Test
+    fun cellsFillLikeABucketFromVerifiedPieces() {
+        fun bucket(selected: Int, verified: Int) = normalizePieceBucket(0, 0, 3, total = 4, selected = selected, selectedVerified = verified, selectedReceiving = 0)
+        assertEquals(0f, pieceFillFraction(bucket(4, 0)), 0.001f)
+        assertEquals(0.5f, pieceFillFraction(bucket(4, 2)), 0.001f)
+        assertEquals(1f, pieceFillFraction(bucket(4, 4)), 0.001f)
+        // Nothing selected in the cell: an empty bucket, never a divide by zero.
+        assertEquals(0f, pieceFillFraction(bucket(0, 0)), 0.001f)
     }
 
     @Test
@@ -161,8 +171,8 @@ class PieceHeatGridModelTest {
 
     @Test
     fun hitTestMapsInclusiveCellsAndMissesGaps() {
-        val layout = pieceHeatLayout(8) // ultra-dense small band: 16 cols × 1 row
-        assertEquals(16, layout.columns)
+        val layout = pieceHeatLayout(8) // small band: 8 big cols × 1 row
+        assertEquals(8, layout.columns)
         assertEquals(1, layout.rows)
         val custom = PieceHeatLayout(columns = 4, rows = 2, cellCount = 8, cellDp = 10f, gapDp = 2f)
         val w = 4 * 10f + 3 * 2f // 46

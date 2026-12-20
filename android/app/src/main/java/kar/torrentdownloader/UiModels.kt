@@ -13,6 +13,10 @@ data class PrepareDraft(
     val busy: Boolean = false,
     val committed: Boolean = false,
     val query: String = "",
+    /** Peer limit for this download; null uses the Settings default. */
+    val peerLimit: Int? = null,
+    /** Download pieces in file order instead of letting the swarm decide. */
+    val sequential: Boolean = false,
 )
 
 data class DeleteRequest(
@@ -64,6 +68,8 @@ data class UiState(
     val playbackMethod: PlaybackMethod = PlaybackMethod.valueOf(Policy.settings.playbackMethod.default),
     val diagnosticsPreview: String? = null,
     val networkPolicy: TransferNetworkPolicy = TransferNetworkPolicy.valueOf(Policy.settings.networkPolicy.default),
+    /** The first-run "Wi-Fi only?" question was answered. True until settings load, so it never flashes. */
+    val networkAsked: Boolean = true,
     val networkAllowed: Boolean = true,
     val networkReason: String? = null,
     val antiDpiEnabled: Boolean = Policy.settings.antiDpiEnabled.default,

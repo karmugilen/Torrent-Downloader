@@ -1,0 +1,7 @@
+Initial 1.0.0 release of Torrent Downloader:
+- Fast native Rust BitTorrent engine (BT v2, DHT, PEX, LSD, WebTorrent, BEP 55)
+- Direct downloads to Downloads/TorrentDownloader or any picked folder
+- Selective file picking, optional sequential download, and per-torrent peer limit
+- Live piece map, peer list, tracker list, and offline peer world map
+- Wi-Fi-only download prompt, seeding limits, and optional Tracker DNS
+- Material 3 UI with wallpaper dynamic colors

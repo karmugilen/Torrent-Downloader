@@ -109,11 +109,18 @@ pub struct TorrentRecord {
     pub(crate) thumb_planner: Arc<std::sync::atomic::AtomicBool>,
     /// Files whose length the player already has; their index is no longer fetched first.
     pub(crate) length_known: HashSet<usize>,
+    /// This torrent's own peer cap; `None` follows the app-wide maxPeers.
+    pub(crate) peer_limit: Option<usize>,
 }
 
 impl TorrentRecord {
     pub(crate) fn refresh(&mut self) {
         self.refresh_status();
+    }
+
+    /// Established-connection cap: this torrent's own limit, else the global one.
+    pub(crate) fn peer_cap(&self, global: usize) -> usize {
+        self.peer_limit.unwrap_or(global).max(1)
     }
 }
 
@@ -907,6 +914,8 @@ impl EngineServer {
             ("POST", ["resume"]) => self.handle_pause_resume(body_str, false),
             ("POST", ["remove"]) => self.handle_remove(body_str),
             ("POST", ["forget-peers"]) => self.handle_forget_peers(body_str),
+            ("POST", ["peer-limit"]) => self.handle_peer_limit(body_str),
+            ("POST", ["sequential"]) => self.handle_sequential(body_str),
             ("GET", ["pieces", id]) => self.handle_pieces(id, query),
             ("GET", ["pieces-bin", id]) => self.handle_pieces_bin(id, query),
             ("GET", ["preview-state", id]) => self.handle_preview_state(id, query),
@@ -1267,6 +1276,7 @@ impl EngineServer {
             idle_drop_ready: false,
             preload_plan: Default::default(),
             reconnect_peers: Vec::new(),
+            peer_limit: None,
             index_spans: HashMap::new(),
             thumb_keyframes: HashMap::new(),
             thumb_planned: HashMap::new(),
@@ -2022,6 +2032,54 @@ impl EngineServer {
         (200, serde_json::to_vec(&json!({"ok":true})).unwrap())
     }
 
+    /// `POST /peer-limit {"id", "maxPeers"}`: set one torrent's peer cap.
+    /// `maxPeers` 0 or null clears it so the torrent follows the global limit.
+    pub(crate) fn handle_peer_limit(&self, body: &str) -> (u16, Vec<u8>) {
+        let req: serde_json::Value = match serde_json::from_str(body) {
+            Ok(v) => v,
+            Err(_) => return (400, serde_json::to_vec(&json!({"error":"invalid json"})).unwrap()),
+        };
+        let Some(id) = req.get("id").and_then(|v| v.as_str()) else {
+            return (400, serde_json::to_vec(&json!({"error":"missing id"})).unwrap());
+        };
+        let limit = match req.get("maxPeers").and_then(|v| v.as_u64()).unwrap_or(0) as usize {
+            0 => None,
+            n if (8..=500).contains(&n) => Some(n),
+            _ => return (400, serde_json::to_vec(&json!({"error":"maxPeers must be between 8 and 500"})).unwrap()),
+        };
+        let Some(rec_arc) = self.record_by_id(id) else {
+            return (404, serde_json::to_vec(&json!({"error":"torrent not found"})).unwrap());
+        };
+        let global = self.max_peers.load(Ordering::SeqCst);
+        let mut rec = rec_arc.write();
+        rec.peer_limit = limit;
+        let cap = rec.peer_cap(global);
+        if !rec.resting && !rec.torrent.closed() {
+            rec.torrent.set_max_established_conns(cap);
+        }
+        (200, serde_json::to_vec(&json!({"ok":true, "maxPeers": cap})).unwrap())
+    }
+
+    /// `POST /sequential {"id", "on"}`: fetch this torrent in file order
+    /// (`true`) or let the swarm decide with rarest first (`false`, default).
+    pub(crate) fn handle_sequential(&self, body: &str) -> (u16, Vec<u8>) {
+        let req: serde_json::Value = match serde_json::from_str(body) {
+            Ok(v) => v,
+            Err(_) => return (400, serde_json::to_vec(&json!({"error":"invalid json"})).unwrap()),
+        };
+        let Some(id) = req.get("id").and_then(|v| v.as_str()) else {
+            return (400, serde_json::to_vec(&json!({"error":"missing id"})).unwrap());
+        };
+        let Some(on) = req.get("on").and_then(|v| v.as_bool()) else {
+            return (400, serde_json::to_vec(&json!({"error":"missing on"})).unwrap());
+        };
+        let Some(rec_arc) = self.record_by_id(id) else {
+            return (404, serde_json::to_vec(&json!({"error":"torrent not found"})).unwrap());
+        };
+        rec_arc.read().torrent.set_sequential(on);
+        (200, serde_json::to_vec(&json!({"ok":true, "sequential": on})).unwrap())
+    }
+
     fn handle_pieces(&self, id: &str, query: &str) -> (u16, Vec<u8>) {
         self.piece_telemetry(id, query)
     }
@@ -2261,7 +2319,7 @@ impl EngineServer {
             for record in records {
                 let rec = record.read();
                 if !rec.resting {
-                    rec.torrent.set_max_established_conns(peers);
+                    rec.torrent.set_max_established_conns(rec.peer_cap(peers));
                 }
             }
         }

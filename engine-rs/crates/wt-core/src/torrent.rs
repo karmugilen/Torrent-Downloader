@@ -177,6 +177,8 @@ pub struct TorrentInner {
 
     pub data_download_disallowed: AtomicBool,
     pub download_all_requested: AtomicBool,
+    /// Fetch background pieces in file order instead of rarest first.
+    pub sequential: AtomicBool,
     pub data_upload_disallowed: AtomicBool,
     pub max_established_conns: AtomicUsize,
     pub seeding: AtomicBool,
@@ -207,17 +209,14 @@ pub struct TorrentInner {
 /// shared by all torrents bursting at once.
 pub const PEER_BURST_CONNS: usize = 250;
 
-/// Pieces this rare come first. Above it, file order: blocks then land next to
-/// each other on disk instead of all over a sparse file.
-const RARE_AVAILABILITY: i32 = 2;
-
 /// Rank among equal-priority pieces, lower first. Only `Normal` pieces have one:
 /// anything higher is near a playhead and stays in file order. Started pieces
-/// come first so hashing and write-back see whole pieces; rare ones are the most
-/// likely to vanish and the most useful to trade.
-fn background_rank(priority: PiecePriority, partial: bool, availability: i32) -> (bool, i32) {
+/// come first so hashing and write-back see whole pieces. Then, by default,
+/// rarest first: rare pieces are the most likely to vanish and the most useful
+/// to trade, so the swarm decides the order. With `sequential` on, file order.
+fn background_rank(priority: PiecePriority, partial: bool, availability: i32, sequential: bool) -> (bool, i32) {
     if priority == PiecePriority::Normal {
-        (!partial, availability.min(RARE_AVAILABILITY + 1))
+        (!partial, if sequential { 0 } else { availability })
     } else {
         (false, 0)
     }
@@ -332,6 +331,7 @@ impl TorrentInner {
             interest_end: AtomicI64::new(0),
             data_download_disallowed: AtomicBool::new(false),
             download_all_requested: AtomicBool::new(false),
+            sequential: AtomicBool::new(false),
             data_upload_disallowed: AtomicBool::new(false),
             max_established_conns: AtomicUsize::new(100),
             seeding: AtomicBool::new(false),
@@ -389,8 +389,9 @@ impl TorrentInner {
         }
         // Pieces were collected in index order, so a stable sort keeps index
         // as the tie-break. Same order as `piece_order_cmp`.
+        let sequential = self.sequential.load(Ordering::Relaxed);
         candidates.sort_by_key(|c| {
-            (std::cmp::Reverse(c.1), background_rank(c.1, c.2, c.4))
+            (std::cmp::Reverse(c.1), background_rank(c.1, c.2, c.4, sequential))
         });
         let wanted = Arc::new(WantedPieces {
             generation,

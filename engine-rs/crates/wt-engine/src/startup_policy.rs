@@ -233,7 +233,7 @@ impl EngineServer {
         let mut peers = peers;
         peers.extend(rec.reconnect_peers.iter().cloned());
         rec.torrent.add_peers(peers);
-        rec.torrent.set_max_established_conns(self.max_peers.load(Ordering::SeqCst).max(1));
+        rec.torrent.set_max_established_conns(rec.peer_cap(self.max_peers.load(Ordering::SeqCst)));
         rec.resting = false;
         drop(rec);
         self.notify_change();
@@ -314,7 +314,7 @@ impl EngineServer {
                     let peers = std::mem::take(&mut state.lock().rest_peers);
                     if !rec.torrent.closed() {
                         rec.torrent.add_peers(peers);
-                        rec.torrent.set_max_established_conns(self.max_peers.load(Ordering::SeqCst).max(1));
+                        rec.torrent.set_max_established_conns(rec.peer_cap(self.max_peers.load(Ordering::SeqCst)));
                     }
                     rec.resting = false;
                 }

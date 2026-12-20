@@ -1,11 +1,10 @@
-# Privacy policy: Torrent Player
+# Privacy policy: Torrent Downloader
 
-Last updated: 2026-10-26
+Last updated: 2026-12-20
 
-Torrent Player (`torrentplayer.app` on Google Play, `webtor.app` on F-Droid
-and GitHub) is a free, open-source BitTorrent client for Android. This policy
-explains what the app does with information. The source code is at
-<https://github.com/karmugilen/torrent-player>.
+Torrent Downloader (`com.karmugilen.torrentdownloader`) is a BitTorrent
+downloader for Android. This policy explains what the app does with
+information.
 
 ## What the developer collects
 
@@ -14,14 +13,14 @@ telemetry, and it sends nothing to the developer. There is no developer server.
 
 ## What stays on your phone
 
-Your torrent list, settings, playback positions, downloaded files, caches
-(peer addresses, DHT contacts, video previews) are stored only on your device. Android's backup
-covers only the app's settings file. Uninstalling the app deletes its private
-data; files you saved to a shared folder stay where you put them.
+Your torrent list, settings, downloaded files, and caches (peer addresses and
+DHT contacts) are stored only on your device. Android's backup covers only the
+app's settings file. Uninstalling the app deletes its private data; files you
+saved to a shared folder stay where you put them.
 
 ## Network connections the app makes
 
-BitTorrent is peer-to-peer. When you add or play a torrent, or seed one:
+BitTorrent is peer-to-peer. When you add, download, or seed a torrent:
 
 - **Peers and trackers.** Your IP address and the torrent's info hash are shared
   with the trackers, DHT nodes and peers the app connects to, and the data you
@@ -44,7 +43,7 @@ BitTorrent is peer-to-peer. When you add or play a torrent, or seed one:
   Wi-Fi (or Ethernet). You can adjust or turn it off in Settings, Seeding.
 
 Peer country flags and the peer map use an offline database bundled with the
-app (DB-IP Lite); no lookups are sent.
+app (DB-IP Lite, CC BY 4.0); no lookups are sent.
 
 ## Permissions
 
@@ -65,5 +64,4 @@ torrent search.
 
 ## Changes and contact
 
-Changes to this policy are published in this file with a new date. Questions:
-<https://github.com/karmugilen/torrent-player/issues>.
+Changes to this policy are published in this document with a new date.

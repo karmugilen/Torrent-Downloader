@@ -38,11 +38,13 @@ fun formatEta(ms: Long?): String? {
 
 fun formatPeers(n: Int): String = if (n == 1) "1 peer" else "$n peers"
 
+private val TRACKER_URL_SCHEME_HOST = Regex("^([a-z][a-z0-9+.-]*):\\/\\/([^/?#:]+)(?::([0-9]{1,5}))?")
+
 /** Show tracker identity without leaking paths, query tokens, or announce keys. */
 fun redactedTrackerUrl(value: String): String {
     // Parse only the scheme, host and numeric port. This deliberately drops
     // announce paths and query parameters, which may contain private tokens.
-    val match = Regex("^([a-z][a-z0-9+.-]*):\\/\\/([^/?#:]+)(?::([0-9]{1,5}))?").find(value.trim().lowercase(Locale.US))
+    val match = TRACKER_URL_SCHEME_HOST.find(value.trim().lowercase(Locale.US))
         ?: return "tracker"
     val scheme = match.groupValues[1]
     val host = match.groupValues[2]

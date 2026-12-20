@@ -1,5 +1,6 @@
 package kar.torrentdownloader
 
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -35,7 +36,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
+import kotlin.math.PI
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -101,16 +106,7 @@ fun PieceHeatGridSection(
         }
         val buffer = remember(map) { map.playbackDetail?.let { playbackBufferModel(it, map.playback) } }
         val layout = remember(buckets.size) { pieceHeatLayout(buckets.size) }
-        // Blocks being fetched breathe between two amber strengths so activity is visible.
-        val pulse = if (summary.selectedReceiving > 0 && !frozen) {
-            val transition = rememberInfiniteTransition(label = "pieceReceiving")
-            transition.animateFloat(
-                initialValue = 0.55f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(tween(durationMillis = 700), RepeatMode.Reverse),
-                label = "pieceReceivingAlpha",
-            )
-        } else null
+        // No per-frame animation here: 256 cells redrawn every frame made the app feel slow.
         val markers = remember(files, map.pieceLength, buckets) {
             fileBoundaryMarkers(files, map.pieceLength, buckets)
         }
@@ -178,6 +174,9 @@ fun PieceHeatGridSection(
                 val excludedStroke = colors.outline.copy(alpha = 0.55f)
                 val excludedFill = colors.surfaceVariant.copy(alpha = 0.25f)
                 val boardColor = colors.surfaceVariant.copy(alpha = 0.55f)
+                val bucketFill = colors.surface.copy(alpha = 0.55f)
+                val cellClip = remember { Path() }
+                val water = remember { Path() }
 
                 Box(
                     Modifier
@@ -209,16 +208,12 @@ fun PieceHeatGridSection(
                         val cols = layout.columns
                         val (cell, gap) = pieceHeatSquareCell(size.width, size.height, layout)
                         if (cell <= 0f) return@Canvas
-                        val radius = CornerRadius(
-                            x = (cell * 0.28f).coerceIn(2.5f, 6f),
-                            y = (cell * 0.28f).coerceIn(2.5f, 6f),
-                        )
-                        val stroke = Stroke(width = 1.1f)
-                        val activeStroke = Stroke(width = 1.8f)
-                        val receivingAlpha = pulse?.value ?: 1f
+                        val radius = CornerRadius((cell * 0.22f).coerceIn(2.5f, 12f))
+                        val stroke = Stroke(width = 1.4f)
+                        val activeStroke = Stroke(width = 2.2f)
+                        val receivingAlpha = 1f
 
-                        // One solid color per tile: state and progress are read from color,
-                        // so tiles stay small and legible at the dense 32-column layout.
+                        val wavePhase = 0f
                         buckets.forEachIndexed { index, bucket ->
                             val col = index % cols
                             val row = index / cols
@@ -234,27 +229,45 @@ fun PieceHeatGridSection(
                                 return@forEachIndexed
                             }
 
-                            val progress = if (bucket.selected > 0) {
-                                bucket.selectedVerified.toFloat() / bucket.selected
-                            } else 0f
+                            val progress = pieceFillFraction(bucket)
                             val working = bucket.selectedReceiving > 0
                             val priority = dominantPlaybackTier(playback[index])
                             val tint = priority?.let { pieceColors.playback(it) } ?: verifiedColor
 
-                            val fill = when {
-                                working -> receivingColor.copy(alpha = receivingAlpha)
-                                progress >= 1f -> tint
-                                // Partial blocks deepen toward the done color as pieces land.
-                                progress > 0f -> tint.copy(alpha = 0.22f + 0.6f * progress)
-                                priority != null -> tint.copy(alpha = 0.16f)
-                                else -> null
-                            }
-                            if (fill != null) {
-                                drawRoundRect(color = fill, topLeft = origin, size = cellSize, cornerRadius = radius)
+                            // Each cell is a small bucket: verified pieces are water
+                            // rising from the bottom, never a lighter or darker shade.
+                            drawRoundRect(color = bucketFill, topLeft = origin, size = cellSize, cornerRadius = radius)
+                            if (working) drawRoundRect(
+                                color = receivingColor.copy(alpha = 0.18f * receivingAlpha),
+                                topLeft = origin, size = cellSize, cornerRadius = radius,
+                            )
+                            if (progress >= 1f) {
+                                drawRoundRect(color = tint, topLeft = origin, size = cellSize, cornerRadius = radius)
+                            } else if (progress > 0f) {
+                                cellClip.reset()
+                                cellClip.addRoundRect(RoundRect(origin.x, origin.y, origin.x + cell, origin.y + cell, radius))
+                                clipPath(cellClip) {
+                                    val surface = origin.y + cell * (1f - progress)
+                                    val amp = (cell * 0.07f).coerceIn(0.6f, 2.2f)
+                                    water.reset()
+                                    water.moveTo(origin.x, origin.y + cell)
+                                    water.lineTo(origin.x, surface)
+                                    val steps = 8
+                                    for (i in 1..steps) {
+                                        val t = i / steps.toFloat()
+                                        val y = surface + amp * kotlin.math.sin(t * 2f * PI.toFloat() + wavePhase + index * 0.7f)
+                                        water.lineTo(origin.x + cell * t, y)
+                                    }
+                                    water.lineTo(origin.x + cell, origin.y + cell)
+                                    water.close()
+                                    drawPath(water, tint)
+                                }
+                            } else if (priority != null) {
+                                drawRoundRect(color = tint.copy(alpha = 0.16f), topLeft = origin, size = cellSize, cornerRadius = radius)
                             }
                             when {
                                 working -> drawRoundRect(
-                                    color = if (priority != null) tint else receivingGlow,
+                                    color = if (priority != null) tint else receivingGlow.copy(alpha = receivingAlpha),
                                     topLeft = origin, size = cellSize, cornerRadius = radius, style = activeStroke,
                                 )
                                 progress < 1f -> drawRoundRect(
