@@ -44,7 +44,7 @@
 
 Google needs **12 testers for 14 days** before the app can go public. You can help in two minutes. Use the **same Google account** for both steps:
 
-1. Join the tester group: **https://groups.google.com/g/torrentplayer-testers**
+1. Join the tester group: **https://groups.google.com/g/torrent-downloader-testers**
 2. Opt in and install: **https://play.google.com/apps/testing/com.karmugilen.torrentdownloader**
 
 Please keep the app installed for 14 days and open it now and then. Report bugs in [Issues](https://github.com/karmugilen/Torrent-Downloader/issues).
